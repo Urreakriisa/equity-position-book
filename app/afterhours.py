@@ -52,15 +52,29 @@ def split_bars(rows: list[list]) -> dict | None:
     close_i = None
     for i in range(len(rows) - 1, -1, -1):
         t = rows[i][0][11:16]
-        if "09:35" <= t <= "16:00":
+        if "09:31" <= t <= "16:00":
             close_i = i
             break
     if close_i is None:
         return None
     close_day, close = rows[close_i][0][:10], rows[close_i][4]
-    ext = [r for r in rows[close_i + 1:] if not ("09:35" <= r[0][11:16] <= "16:00")]   # outside regular hours only
+    ext = [r for r in rows[close_i + 1:] if not ("09:31" <= r[0][11:16] <= "16:00")]   # outside regular hours only
     return {"closeDay": close_day, "close": close, "closeTs": rows[close_i][0],
             "ext": [[r[0], r[4]] for r in ext]}
+
+
+def splice(coarse: list[list], fine: list[list]) -> list[list]:
+    """5-minute bars (which reach back to the regular close) up to the close,
+    then 1-minute bars after it. The 1-minute feed only covers the last hour
+    and forty minutes, so on its own it loses the close late in the session."""
+    sp = split_bars(coarse) if coarse else None
+    if not sp:
+        return fine or coarse
+    head = [r for r in coarse if r[0] <= sp["closeTs"]]
+    tail = [r for r in (fine or []) if r[0] > sp["closeTs"]]
+    if not tail:                                     # no fine prints yet: keep the coarse ones
+        tail = [r for r in coarse if r[0] > sp["closeTs"]]
+    return head + tail
 
 
 def rebuild(code: str, members: dict[str, float], bars: dict[str, list[list]], close_level: float | None,

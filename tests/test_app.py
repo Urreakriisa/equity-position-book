@@ -714,6 +714,8 @@ def test_after_hours_index_rebuild(client):
     D = client.get("/api/afterhours").json()
     dji = next(x for x in D["indexes"] if x["code"] == "DJI")
     assert dji["ready"] and dji["members"] == 30 and dji["priced"] == 30 and 0 < dji["traded"] < 30
+    assert dji["asOf"].endswith("18:04")                                   # the Dow runs on 1-minute prints
+    assert sum(1 for c in fake.calls if c[0] == "xh") == 2 * 31           # 5-minute close + 1-minute prints per member
     assert dji["level"] > 10000 and abs(dji["level"] / dji["close"] - dji["ratio"]) < 1e-6 and dji["etf"]["symbol"] == "DIA"
     assert "path" not in dji and D["session"] in ("pre", "regular", "after", "overnight", "closed")
     p = client.get("/api/afterhours/path?code=DJI").json()
@@ -745,3 +747,16 @@ def test_extended_hours_prices_for_the_book(client):
     e = q[s0]["ext"]
     assert e["close"] > 0 and abs(e["chgPct"] - (e["last"] / e["close"] - 1) * 100) < 0.01 and abs(e["chgPct"]) <= 0.5
     assert all(sum(map(ord, s)) % 7 == 0 for s in quiet)          # the stand-in gives those no after-hours trades
+
+
+def test_splice_one_minute_prints_onto_the_close():
+    from app.afterhours import splice, split_bars
+    coarse = [["2026-12-07 15:55", 1, 1, 1, 99], ["2026-12-07 16:00", 1, 1, 1, 100], ["2026-12-07 16:05", 1, 1, 1, 101]]
+    fine = [["2026-12-07 18:31", 1, 1, 1, 102], ["2026-12-07 18:32", 1, 1, 1, 103]]      # no close bar in the fine feed
+    rows = splice(coarse, fine)
+    sp = split_bars(rows)
+    assert sp["close"] == 100 and [p for _, p in sp["ext"]] == [102, 103]
+    assert splice(coarse, []) == coarse and splice([], fine) == fine
+    # 1-minute regular bars (09:31 onward) count as regular, not pre-market
+    sp = split_bars([["2026-12-08 09:29", 1, 1, 1, 1], ["2026-12-08 09:31", 1, 1, 1, 2], ["2026-12-08 09:32", 1, 1, 1, 3]])
+    assert sp["close"] == 3 and sp["ext"] == []

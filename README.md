@@ -88,8 +88,10 @@ bars with extended hours (`TIME_SERIES_INTRADAY`, 5-minute, 15 minutes
 delayed): each member's latest extended-hours price against its regular close,
 weighted as the index is (market value from the ETF holdings list for the S&P
 500 and Nasdaq-100, share price for the Dow), applied to the closing level.
-About 630 calls per pass, run continuously from 4:00 to 9:30 AM and 4:00 to
-8:00 PM ET; a pass takes about ten minutes at 60 requests a minute. The Nasdaq
+In pre-market and after hours the Dow refreshes every minute (1-minute
+bars), the Nasdaq-100 every three and the S&P 500 every ten, which together
+use most of a 75-requests-a-minute key (set `AV_RPM=75`); overnight, every half
+hour. The Nasdaq
 Composite (about 3,000 members) is not rebuilt. `/healthz` reports the feed as
 `xh`.
 

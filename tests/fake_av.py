@@ -125,7 +125,7 @@ class FakeAV:
         n = len(names)
         return {s: round(2 * (n - i) / (n * (n + 1)), 6) for i, s in enumerate(names)}   # descending, sums to 1
 
-    async def intraday_extended(self, sym):
+    async def intraday_extended(self, sym, interval="5min"):
         """5-minute bars: a regular day closing at 16:00, then after-hours prints that drift
         by a per-symbol amount; a few symbols have no after-hours trades at all."""
         self.calls.append(("xh", sym))
@@ -137,7 +137,9 @@ class FakeAV:
         if k % 7 == 0:
             return out                                    # no extended-hours trades
         drift = ((k % 11) - 5) / 1000                      # -0.5% .. +0.5%
-        for j, hm in enumerate(("16:05", "16:30", "17:00", "18:00")):
+        if interval == "1min":                           # the last prints only, no close bar
+            out = []
+        for j, hm in enumerate(("16:05", "16:30", "17:00", "18:00") if interval != "1min" else ("18:01", "18:02", "18:03", "18:04")):
             p = round(close * (1 + drift * (j + 1) / 4), 4)
             out.append([f"{d} {hm}", p, p, p, p])
         return out

@@ -328,7 +328,8 @@ class AlphaVantage:
     async def etf_weights(self, symbol: str) -> dict[str, float]:
         return parse_etf_weights(await self._call(function="ETF_PROFILE", symbol=symbol))
 
-    async def intraday_extended(self, symbol: str) -> list[list]:
-        """5-minute bars including pre-market, after-hours and overnight trades."""
+    async def intraday_extended(self, symbol: str, interval: str = "5min") -> list[list]:
+        """Bars including pre-market, after-hours and overnight trades. 100 bars:
+        about eight hours at 5 minutes, the last hour and forty minutes at 1 minute."""
         return parse_intraday(await self._call(True, function="TIME_SERIES_INTRADAY", symbol=symbol,
-                                               interval="5min", outputsize="compact", extended_hours="true"))
+                                               interval=interval, outputsize="compact", extended_hours="true"))

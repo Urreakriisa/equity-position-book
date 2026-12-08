@@ -27,7 +27,7 @@ MEMBER_ETFS = ("SPY", "QQQ", "DIA")   # index members, with weights, for the ext
 WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
-         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars"}
+         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)"}
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
 
 
@@ -334,25 +334,27 @@ class Engine:
         return {"symbols": list(weights), "weights": weights}
 
     # ---- extended-hours indexes --------------------------------------------
+    # Refresh cadence per index in extended hours, seconds. The key allows about 75
+    # calls a minute: the Dow's 30 members every minute, the Nasdaq-100 every three,
+    # the S&P 500's ~500 every ten, which together just fit.
+    CADENCE = {"DJI": 60, "NDX": 180, "SPX": 600}
+
     async def _extended_loop(self):
-        """During pre-market and after-hours, rebuild the Dow, S&P 500 and
-        Nasdaq-100 from their members' extended-hours bars, smallest index first
-        so it updates often; about 630 calls per full pass."""
+        """Rebuild the Dow, S&P 500 and Nasdaq-100 from their members' bars:
+        continuously in pre-market and after-hours, half-hourly overnight, and
+        once after a restart so the last session's reading is there."""
         await asyncio.sleep(45)
         while True:
             try:
                 ses = afterhours.session(now_ny())
                 if afterhours.extended_active(now_ny()):
-                    await self.extended_pass()
-                    await asyncio.sleep(60)
+                    await asyncio.gather(*(self._index_loop(code) for code in self.CADENCE))
                 elif ses == "overnight":
-                    # the 24-hour venues trade thinly all night: one pass every half hour
-                    await self.extended_pass()
+                    await self.extended_pass()           # the 24-hour venues trade thinly: half-hourly
                     await asyncio.sleep(1800)
                 elif self.extended_stale():
                     await self.extended_pass()
-                    # still stale after a pass (a holiday, or no bars yet): try again in half an hour
-                    await asyncio.sleep(1800 if self.extended_stale() else 60)
+                    await asyncio.sleep(1800 if self.extended_stale() else 60)   # a holiday, or no bars yet
                 else:
                     await asyncio.sleep(120)
             except asyncio.CancelledError:
@@ -360,6 +362,13 @@ class Engine:
             except Exception:
                 log.exception("extended-hours loop")
                 await asyncio.sleep(300)
+
+    async def _index_loop(self, code: str):
+        """One index on its own cadence, until the extended session ends."""
+        while afterhours.extended_active(now_ny()):
+            started = time.monotonic()
+            await self.extended_pass(codes=(code,))
+            await asyncio.sleep(max(5.0, self.CADENCE[code] - (time.monotonic() - started)))
 
     def extended_stale(self) -> bool:
         """True when any index has no reading for the latest completed session,
@@ -380,11 +389,19 @@ class Engine:
             if not members:
                 continue
             bars = {}
+            cadence = self.CADENCE.get(code, 240)
+            fine = cadence <= 60                          # 1-minute prints for the fastest index
+            async def load5(s):
+                return {"rows": await self.av.intraday_extended(s, "5min")}
+            async def load1(s):
+                return {"rows": await self.av.intraday_extended(s, "1min")}
             for sym in list(members) + [spec["etf"]]:
-                async def load(s):
-                    return {"rows": await self.av.intraday_extended(s)}
-                await self._fresh("xh", sym, 240, load, quiet=True)
+                # 5-minute bars carry the regular close; refreshed every few hours when 1-minute prints do the work
+                await self._fresh("xh", sym, 3 * 3600 if fine else max(30, cadence - 10), load5, quiet=True)
                 rows = (self.store.get(f"xh:{sym}") or {}).get("rows")
+                if fine:
+                    await self._fresh("xh1", sym, 45, load1, quiet=True)
+                    rows = afterhours.splice(rows or [], (self.store.get(f"xh1:{sym}") or {}).get("rows") or [])
                 if rows:
                     bars[sym] = rows
             await asyncio.to_thread(self._store_extended, code, members, bars)
