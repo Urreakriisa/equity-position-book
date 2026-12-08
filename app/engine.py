@@ -338,6 +338,8 @@ class Engine:
     # calls a minute: the Dow's 30 members every minute, the Nasdaq-100 every three,
     # the S&P 500's ~500 every ten, which together just fit.
     CADENCE = {"DJI": 60, "NDX": 180, "SPX": 600}
+    # Overnight the venues are thin; a slower cadence per index, still independent, so none waits on the others.
+    NIGHT_CADENCE = {"DJI": 300, "NDX": 600, "SPX": 1800}
 
     async def _extended_loop(self):
         """Rebuild the Dow, S&P 500 and Nasdaq-100 from their members' bars:
@@ -347,11 +349,10 @@ class Engine:
         while True:
             try:
                 ses = afterhours.session(now_ny())
-                if afterhours.extended_active(now_ny()):
-                    await asyncio.gather(*(self._index_loop(code) for code in self.CADENCE))
+                if ses in ("pre", "after"):
+                    await asyncio.gather(*(self._index_loop(code, self.CADENCE, ("pre", "after")) for code in self.CADENCE))
                 elif ses == "overnight":
-                    await self.extended_pass()           # the 24-hour venues trade thinly: half-hourly
-                    await asyncio.sleep(1800)
+                    await asyncio.gather(*(self._index_loop(code, self.NIGHT_CADENCE, ("overnight",)) for code in self.CADENCE))
                 elif self.extended_stale():
                     await self.extended_pass()
                     await asyncio.sleep(1800 if self.extended_stale() else 60)   # a holiday, or no bars yet
@@ -363,12 +364,12 @@ class Engine:
                 log.exception("extended-hours loop")
                 await asyncio.sleep(300)
 
-    async def _index_loop(self, code: str):
-        """One index on its own cadence, until the extended session ends."""
-        while afterhours.extended_active(now_ny()):
+    async def _index_loop(self, code: str, cadence: dict, sessions: tuple):
+        """One index on its own cadence, until the session changes."""
+        while afterhours.session(now_ny()) in sessions:
             started = time.monotonic()
-            await self.extended_pass(codes=(code,))
-            await asyncio.sleep(max(5.0, self.CADENCE[code] - (time.monotonic() - started)))
+            await self.extended_pass(codes=(code,), cadence=cadence[code])
+            await asyncio.sleep(max(5.0, cadence[code] - (time.monotonic() - started)))
 
     def extended_stale(self) -> bool:
         """True when any index has no reading for the latest completed session,
@@ -380,7 +381,7 @@ class Engine:
                 return True
         return False
 
-    async def extended_pass(self, codes=("DJI", "NDX", "SPX")) -> None:
+    async def extended_pass(self, codes=("DJI", "NDX", "SPX"), cadence: int | None = None) -> None:
         for etf in MEMBER_ETFS:
             await self._fresh("etf", etf, WEEK, self._load_etf, quiet=True)
         for code in codes:
@@ -389,7 +390,7 @@ class Engine:
             if not members:
                 continue
             bars = {}
-            cadence = self.CADENCE.get(code, 240)
+            cadence = cadence or 240
             fine = cadence <= 60                          # 1-minute prints for the fastest index
             async def load5(s):
                 return {"rows": await self.av.intraday_extended(s, "5min")}

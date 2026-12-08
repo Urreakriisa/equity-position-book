@@ -710,7 +710,7 @@ def test_after_hours_index_rebuild(client):
     client.post("/login", data={"password": "view-pass"})
     load(eng, eng.etfs())
     asyncio.run(eng._fresh("idx", "DJI", 0, eng._load_index))
-    asyncio.run(eng.extended_pass(codes=("DJI",)))
+    asyncio.run(eng.extended_pass(codes=("DJI",), cadence=60))
     D = client.get("/api/afterhours").json()
     dji = next(x for x in D["indexes"] if x["code"] == "DJI")
     assert dji["ready"] and dji["members"] == 30 and dji["priced"] == 30 and 0 < dji["traded"] < 30
@@ -721,7 +721,7 @@ def test_after_hours_index_rebuild(client):
     p = client.get("/api/afterhours/path?code=DJI").json()
     assert p["path"] and p["path"][-1][1] == dji["level"] and client.get("/api/afterhours/path?code=XXX").status_code == 404
     n = sum(1 for c in fake.calls if c[0] == "xh")
-    asyncio.run(eng.extended_pass(codes=("DJI",)))
+    asyncio.run(eng.extended_pass(codes=("DJI",), cadence=60))
     assert sum(1 for c in fake.calls if c[0] == "xh") == n                  # bars cached, no new calls
     tape = {x["sym"]: x for x in client.get("/api/state").json()["market"]["indexes"]["list"]}
     assert tape["DJI"]["ext"]["level"] == dji["level"] and tape["NDX"]["name"].startswith("Nasdaq-100")

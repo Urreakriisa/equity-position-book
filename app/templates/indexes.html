@@ -85,7 +85,7 @@ function render(D){
   const f=D.feeds||{};
   $('stamp').textContent=D.session==='after'||D.session==='pre'?`${sl} now; levels refresh every few minutes, 15 minutes delayed. New York time ${D.now.slice(11)}.`
     :D.session==='regular'?'The regular session is open. These cards hold the last pre-market reading until 4 pm.'
-    :D.session==='overnight'?`Overnight session (8 PM to 4 AM ET): thin trading on the 24-hour venues, so moves can be noisy. Levels refresh every half hour, 15 minutes delayed. New York time ${D.now.slice(11)}.`
+    :D.session==='overnight'?`Overnight session (8 PM to 4 AM ET): thin trading on the 24-hour venues, so moves can be noisy. The Dow refreshes every 5 minutes, the Nasdaq-100 every 10 and the S&amp;P 500 every 30, all 15 minutes delayed. New York time ${D.now.slice(11)}.`
     :'Markets are between sessions. The cards show the last extended-hours reading; the rebuild resumes at 4:00 AM ET (pre-market) and 4:00 PM ET (after hours).'+(f.xh==='failed'?' The extended-hours bars are not available from the data provider right now.':'');
   $('cards').innerHTML=D.indexes.map(x=>{
     if(!x.ready)return `<div class="card"><h2>${esc(x.name)}</h2><div class="empty">${f.xh==='failed'?'Extended-hours bars are not available from the data provider.':x.members?`Waiting for the first pass over ${x.members} members.`:'Waiting for the member list.'}</div></div>`;
