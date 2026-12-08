@@ -604,7 +604,7 @@ def test_hourly_bars_for_the_month_chart(client):
     bar = lambda o, c: {"1. open": str(o), "2. high": str(max(o, c)), "3. low": str(min(o, c)), "4. close": str(c), "5. volume": "1"}
     rows = parse_intraday({"Meta Data": {}, "Time Series (60min)": {
         "2026-10-13 11:00:00": bar(101, 102), "2026-10-13 10:00:00": bar(100, 101), "2026-10-12 16:00:00": bar(99, 100)}})
-    assert [r[0] for r in rows] == ["2026-10-12 16:00", "2026-10-13 10:00", "2026-10-13 11:00"] and rows[-1][4] == 102
+    assert [r[0] for r in rows] == ["2026-10-12 16:00", "2026-10-13 10:00", "2026-10-13 11:00"] and rows[-1][4] == 102 and rows[-1][5] == 1
     with pytest.raises(AVError):
         parse_intraday({"Information": "x"})
     assert client.get("/api/intraday?symbol=NVDA").status_code == 401
@@ -678,10 +678,13 @@ def test_after_hours_index_rebuild(client):
     from app import afterhours
     from app.av import parse_etf_weights
     # the pure rebuild: a price-weighted index of two stocks, one trades after hours
-    bars = {"A": [["2026-12-07 15:55", 10, 10, 10, 10], ["2026-12-07 16:00", 10, 10, 10, 10], ["2026-12-07 16:30", 11, 11, 11, 11]],
-            "B": [["2026-12-07 15:55", 30, 30, 30, 30], ["2026-12-07 16:00", 30, 30, 30, 30]],
+    bars = {"A": [["2026-12-07 15:55", 10, 10, 10, 10, 500], ["2026-12-07 16:00", 10, 10, 10, 10, 1500], ["2026-12-07 16:30", 11, 11, 11, 11, 200]],
+            "B": [["2026-12-07 15:55", 30, 30, 30, 30, 1000], ["2026-12-07 16:00", 30, 30, 30, 30, 1000]],
             "C": []}
     r = afterhours.rebuild("DJI", {"A": 1, "B": 1, "C": 1}, bars, 1000.0)
+    v = r["volume"]
+    assert v["shares"] == 200 and v["dollars"] == 2200 and v["regularShares"] == 4000 and v["vsRegular"] == 0.05
+    assert v["byHour"] == [("2026-12-07 16:00", 200)] and v["active"] == [{"t": "A", "shares": 200, "dollars": 2200, "chg": 0.1}]
     assert r["ready"] and r["priced"] == 2 and r["traded"] == 1 and r["missing"] == ["C"]
     assert r["ratio"] == round(41 / 40, 6) and r["level"] == 1025.0 and r["asOf"] == "2026-12-07 16:30"
     assert r["up"] == [{"t": "A", "chg": 0.1}] and r["down"] == [] and r["levels"] == [["2026-12-07 16:30", 1025.0]]
@@ -693,7 +696,7 @@ def test_after_hours_index_rebuild(client):
                                 ["2026-12-08 08:00", 1, 1, 1, 52], ["2026-12-08 09:35", 1, 1, 1, 60]])
     assert sp["closeDay"] == "2026-12-08" and sp["close"] == 60 and sp["ext"] == []
     sp = afterhours.split_bars([["2026-12-05 16:00", 1, 1, 1, 50], ["2026-12-05 17:00", 1, 1, 1, 51], ["2026-12-08 08:00", 1, 1, 1, 52]])
-    assert sp["close"] == 50 and [p for _, p in sp["ext"]] == [51, 52]
+    assert sp["close"] == 50 and [r[1] for r in sp["ext"]] == [51, 52]
     assert afterhours.split_bars([["2026-12-05 08:00", 1, 1, 1, 1]]) is None
     import datetime as dt
     ny = lambda h, m=0, wd=0: dt.datetime(2026, 12, 7 + wd, h, m)      # Dec 7 2026 is a Monday
@@ -755,7 +758,7 @@ def test_splice_one_minute_prints_onto_the_close():
     fine = [["2026-12-07 18:31", 1, 1, 1, 102], ["2026-12-07 18:32", 1, 1, 1, 103]]      # no close bar in the fine feed
     rows = splice(coarse, fine)
     sp = split_bars(rows)
-    assert sp["close"] == 100 and [p for _, p in sp["ext"]] == [102, 103]
+    assert sp["close"] == 100 and [r[1] for r in sp["ext"]] == [102, 103]
     assert splice(coarse, []) == coarse and splice([], fine) == fine
     # 1-minute regular bars (09:31 onward) count as regular, not pre-market
     sp = split_bars([["2026-12-08 09:29", 1, 1, 1, 1], ["2026-12-08 09:31", 1, 1, 1, 2], ["2026-12-08 09:32", 1, 1, 1, 3]])

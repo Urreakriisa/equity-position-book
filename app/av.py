@@ -78,7 +78,7 @@ def parse_intraday(data: dict) -> list[list]:
         o, h, l, c = (_f(r.get(k)) for k in ("1. open", "2. high", "3. low", "4. close"))
         if None in (o, h, l, c) or min(o, h, l, c) <= 0:
             continue
-        out.append([ts[:16], o, h, l, c])
+        out.append([ts[:16], o, h, l, c, int(_f(r.get("5. volume")) or 0)])
     if len(out) < 2:
         raise AVError("too little intraday history")
     return out

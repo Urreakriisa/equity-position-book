@@ -43,6 +43,14 @@ a.btn,button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(
 .note{font-size:12.5px;color:var(--muted);max-width:80ch;margin:0}
 .empty{color:var(--muted);text-align:center;padding:22px}
 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+.vol{border-top:1px solid var(--line);padding-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:12.5px}
+.vol .big{font-size:18px;font-weight:600;letter-spacing:-.01em}
+.vol b{display:block;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:3px;font-weight:700}
+.vol .hrs{grid-column:1/-1;display:flex;gap:3px;align-items:flex-end;height:34px}
+.vol .hrs i{flex:1;background:var(--accent);opacity:.55;border-radius:2px 2px 0 0;min-height:1px;position:relative}
+.vol .hrs i:hover{opacity:1}
+.vol .hl{grid-column:1/-1;display:flex;justify-content:space-between;font-size:10.5px;color:var(--muted);margin-top:-4px}
+.vol span.row{display:flex;justify-content:space-between;gap:8px}
 @media (max-width:560px){.wrap{padding-inline:14px}.card .lvl{font-size:30px}}
 </style>
 </head>
@@ -58,7 +66,7 @@ a.btn,button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(
   <div class="cards" id="cards"><div class="card"><div class="empty">Index levels load in a moment.</div></div></div>
   <section class="panel">
     <h2>How these levels are built</h2>
-    <p class="note" style="margin-top:8px">Alpha Vantage's quotes stop at the 4 pm close, so each index is rebuilt from its members: every member's latest extended-hours trade against its regular close, weighted as the index is (market value for the S&amp;P 500 and Nasdaq-100, share price for the Dow), applied to the index's closing level. Members with no extended-hours trade yet count at their close. The S&amp;P 500 uses the 497 names and 99.9% of the weight that the SPY holdings list carries. Prices are 15 minutes delayed and a full pass over all three indexes takes about ten minutes, so the "as of" time on each card is the one that counts. The Nasdaq Composite has about 3,000 members and is not rebuilt; the Nasdaq-100 stands in for it. The closing level is the official close on the day FRED last published, moved by the tracking ETF since, so it can differ from the official close by a few hundredths of a percent. Not a quotation and not investment advice.</p>
+    <p class="note" style="margin-top:8px">Alpha Vantage's quotes stop at the 4 pm close, so each index is rebuilt from its members: every member's latest extended-hours trade against its regular close, weighted as the index is (market value for the S&amp;P 500 and Nasdaq-100, share price for the Dow), applied to the index's closing level. Members with no extended-hours trade yet count at their close. Volume is the sum of the members' shares traded outside 9:30 AM to 4:00 PM since the last close, with the day's regular-session total for scale. The S&amp;P 500 uses the 497 names and 99.9% of the weight that the SPY holdings list carries. Prices are 15 minutes delayed and a full pass over all three indexes takes about ten minutes, so the "as of" time on each card is the one that counts. The Nasdaq Composite has about 3,000 members and is not rebuilt; the Nasdaq-100 stands in for it. The closing level is the official close on the day FRED last published, moved by the tracking ETF since, so it can differ from the official close by a few hundredths of a percent. Not a quotation and not investment advice.</p>
   </section>
   <p class="note num" id="build" style="font-size:11.5px"></p>
 </div>
@@ -73,6 +81,9 @@ const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','De
 const dl=d=>d?MON[+d.slice(5,7)-1]+' '+(+d.slice(8,10)):'';
 const tm=ts=>ts?(({h,m})=>`${(h%12)||12}:${m} ${h<12?'AM':'PM'} ET`)({h:+ts.slice(11,13),m:ts.slice(14,16)}):'';
 const SESS={pre:['Pre-market',1],regular:['Regular session',0],after:['After hours',1],overnight:['Overnight',1],closed:['Weekend',0]};
+const shares=v=>v==null?'—':v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(1)+'M':v>=1e3?(v/1e3).toFixed(0)+'K':String(v);
+const dollars=v=>v==null?'—':'$'+(v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(0)+'M':(v/1e3).toFixed(0)+'K');
+const hr=h=>{const n=+h.slice(11,13);return `${(n%12)||12}${n<12?'a':'p'}`;};
 const sessOf=ts=>{const t=ts.slice(11,16);return t<'04:00'||t>='20:00'?'overnight':t<'09:30'?'pre-market':'after hours';};
 const paths={};
 function spark(code,pts,close){const box=$('sp-'+code);if(!box||!pts||pts.length<2)return;const W=300,H=72,m=6;
@@ -96,6 +107,10 @@ function render(D){
       <div class="d">${x.level!=null?`From a ${nf(x.close,2)} close on ${dl(x.closeDay)}${x.closeExact?'':' (close scaled from the ETF)'}. `:''}${x.traded} of ${x.priced} members have traded; ${(x.covered*100).toFixed(1)}% of the index weight is priced. All times are US Eastern.</div>
       <div class="bar" title="Share of the index weight priced"><i style="width:${(x.covered*100).toFixed(1)}%"></i></div>
       ${x.up.length||x.down.length?`<div class="movers"><div><b>Leading</b>${x.up.map(m=>`<span><span>${esc(m.t)}</span><span class="num up">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div><div><b>Lagging</b>${x.down.map(m=>`<span><span>${esc(m.t)}</span><span class="num dn">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div></div>`:''}
+      ${x.volume?(v=>`<div class="vol"><div><b>Extended-hours volume</b><div class="big num">${shares(v.shares)}</div><div class="d">${dollars(v.dollars)} traded${v.vsRegular!=null?` · ${(v.vsRegular*100).toFixed(1)}% of the regular session's ${shares(v.regularShares)}`:''}</div></div>
+        <div><b>Most active, by dollars</b>${v.active.map(a=>`<span class="row"><span>${esc(a.t)}</span><span class="num"><span class="mut">${shares(a.shares)}</span> <span class="${cls(a.chg)}">${pct(a.chg*100,1)}</span></span></span>`).join('')||'<span class="mut">—</span>'}</div>
+        ${v.byHour.length>1?(m=>`<div class="hrs" aria-label="Volume by hour">${v.byHour.map(([h,n])=>`<i style="height:${Math.max(3,n/m*100).toFixed(0)}%" title="${hr(h)}: ${shares(n)} shares"></i>`).join('')}</div><div class="hl"><span>${hr(v.byHour[0][0])} ET</span><span>by hour</span><span>${hr(v.byHour[v.byHour.length-1][0])} ET</span></div>`)(Math.max(...v.byHour.map(x=>x[1]))):''}
+      </div>`)(x.volume):''}
       ${x.etf?`<div class="etf">Cross-check: ${esc(x.etf.symbol)}, the ETF, is ${pct(x.etf.chgPct,2)} in extended trading as of ${tm(x.etf.asOf)}${Math.abs(x.etf.chgPct-c)>=.15?' — a wider gap than usual, so treat the level as approximate':''}.</div>`:''}
     </div>`;}).join('');
   for(const x of D.indexes)if(x.ready&&x.level!=null)loadPath(x.code,x.close);

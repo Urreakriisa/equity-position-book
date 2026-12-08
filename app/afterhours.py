@@ -60,7 +60,9 @@ def split_bars(rows: list[list]) -> dict | None:
     close_day, close = rows[close_i][0][:10], rows[close_i][4]
     ext = [r for r in rows[close_i + 1:] if not ("09:31" <= r[0][11:16] <= "16:00")]   # outside regular hours only
     return {"closeDay": close_day, "close": close, "closeTs": rows[close_i][0],
-            "ext": [[r[0], r[4]] for r in ext]}
+            "ext": [[r[0], r[4], r[5] if len(r) > 5 else 0] for r in ext],
+            "regVol": sum((r[5] if len(r) > 5 else 0) for r in rows
+                          if r[0][:10] == close_day and "09:31" <= r[0][11:16] <= "16:00")}
 
 
 def splice(coarse: list[list], fine: list[list]) -> list[list]:
@@ -124,11 +126,25 @@ def rebuild(code: str, members: dict[str, float], bars: dict[str, list[list]], c
         movers[s] = round(last_px[s] / sp["close"] - 1, 5)
     traded = sum(1 for s, sp in parts.items() if sp["ext"])
     top = sorted(movers.items(), key=lambda kv: kv[1])
+    # Extended-hours volume: shares and dollars traded outside 9:30-4:00 since the close, by member.
+    vol = {s: sum(r[2] for r in sp["ext"]) for s, sp in parts.items()}
+    dollars = {s: sum(r[1] * r[2] for r in sp["ext"]) for s, sp in parts.items()}
+    by_hour: dict[str, int] = {}
+    for sp in parts.values():
+        for ts, _, v in sp["ext"]:
+            h = ts[:13] + ":00"
+            by_hour[h] = by_hour.get(h, 0) + v
+    reg = sum(sp["regVol"] for sp in parts.values())
+    active = sorted(dollars.items(), key=lambda kv: -kv[1])[:5]
+    volume = {"shares": sum(vol.values()), "dollars": round(sum(dollars.values())),
+              "regularShares": reg, "vsRegular": round(sum(vol.values()) / reg, 4) if reg else None,
+              "byHour": sorted(by_hour.items()),
+              "active": [{"t": s, "shares": vol[s], "dollars": round(d), "chg": movers[s]} for s, d in active if d > 0]}
     out = {"code": code, "name": spec["name"], "ready": True, "closeDay": close_day,
            "ratio": round(ratio, 6), "chgPct": round((ratio - 1) * 100, 3),
            "asOf": stamps[-1] if stamps else None, "session": None,
            "members": len(members), "priced": len(parts), "traded": traded, "covered": round(covered, 4),
-           "missing": missing, "path": path,
+           "missing": missing, "path": path, "volume": volume,
            "up": [{"t": s, "chg": v} for s, v in top[::-1][:5] if v > 0],
            "down": [{"t": s, "chg": v} for s, v in top[:5] if v < 0]}
     if close_level:

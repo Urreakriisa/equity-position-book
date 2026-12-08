@@ -581,7 +581,7 @@ class Engine:
         sp = afterhours.split_bars(rows) if rows else None
         if not sp or not sp["ext"] or sp["closeDay"] < view["asOf"][:10]:
             return None
-        ts, px = sp["ext"][-1]
+        ts, px = sp["ext"][-1][0], sp["ext"][-1][1]
         return {"last": px, "asOf": ts, "close": sp["close"], "chgPct": round((px / sp["close"] - 1) * 100, 2),
                 "session": "pre" if ts[11:16] < "09:30" else "after"}
 
