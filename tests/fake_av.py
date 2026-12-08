@@ -132,7 +132,7 @@ class FakeAV:
         k = sum(map(ord, sym))
         day = self._rows(sym)[-1] if sym in self.history else None
         close = day[4] if day else 100.0 + k % 50
-        d = day[0] if day else self.today
+        d = self.today                                   # the same day the stand-in quote reports
         out = [[f"{d} 15:55", close, close, close, close], [f"{d} 16:00", close, close, close, close]]
         if k % 7 == 0:
             return out                                    # no extended-hours trades

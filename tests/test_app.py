@@ -724,3 +724,24 @@ def test_after_hours_index_rebuild(client):
     tape = {x["sym"]: x for x in client.get("/api/state").json()["market"]["indexes"]["list"]}
     assert tape["DJI"]["ext"]["level"] == dji["level"] and tape["NDX"]["name"].startswith("Nasdaq-100")
     assert client.get("/indexes").status_code == 200 and client.get("/indexes.webmanifest").json()["start_url"] == "/indexes"
+
+
+def test_extended_hours_prices_for_the_book(client):
+    eng = client.engine
+    client.post("/login", data={"password": "view-pass"})
+    held = sorted({l["ticker"] for l in client.get("/api/state").json()["lots"]})
+    load(eng, held)
+    async def load_all():
+        async def load(s):
+            return {"rows": await eng.av.intraday_extended(s)}
+        for s in held:
+            await eng._fresh("xh", s, 0, load)
+    asyncio.run(load_all())
+    q = client.get("/api/state").json()["quotes"]
+    traded = [s for s in held if q[s]["ext"]]
+    quiet = [s for s in held if not q[s]["ext"]]
+    assert traded and all(q[s]["ext"]["asOf"].endswith("18:00") and q[s]["ext"]["session"] == "after" for s in traded)
+    s0 = traded[0]
+    e = q[s0]["ext"]
+    assert e["close"] > 0 and abs(e["chgPct"] - (e["last"] / e["close"] - 1) * 100) < 0.01 and abs(e["chgPct"]) <= 0.5
+    assert all(sum(map(ord, s)) % 7 == 0 for s in quiet)          # the stand-in gives those no after-hours trades

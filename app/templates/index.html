@@ -220,7 +220,7 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div class="stamp" id="stamp">Loading portfolio…</div>
       <div class="stamp" id="pushNote" role="status" hidden></div>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="pushBtn" hidden>Enable alerts</button><button id="alertBtn" hidden>Alerts</button><button id="editBtn" class="primary" hidden>Edit positions</button><form method="post" action="/logout" style="margin:0"><button type="submit">Sign out</button></form></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button id="xhBtn" title="Show pre-market and after-hours prices for holdings and the watchlist" aria-pressed="false">After hours: off</button><button id="pushBtn" hidden>Enable alerts</button><button id="alertBtn" hidden>Alerts</button><button id="editBtn" class="primary" hidden>Edit positions</button><form method="post" action="/logout" style="margin:0"><button type="submit">Sign out</button></form></div>
   </header>
 
   <nav class="tabs" id="tabs" aria-label="Sections"><button type="button" data-tab="overview">Overview</button><button type="button" data-tab="positions">Positions</button><button type="button" data-tab="chart">Chart</button><button type="button" data-tab="performance">Performance</button><button type="button" data-tab="research">Research</button><button type="button" data-tab="ideas">Ideas</button></nav>
@@ -405,7 +405,7 @@ function model(){
   const by={};
   for(const l of S.lots){const p=(by[l.ticker]??={t:l.ticker,lots:[],qty:0,cost:0});p.lots.push(l);p.qty+=l.qty;p.cost+=l.qty*l.cost;}
   const rows=Object.values(by).map(p=>{
-    const q0=S.quotes[p.t],lv=S.live[p.t],q=q0&&lv?{...q0,last:lv.last,prevClose:lv.prevClose,asOf:lv.day+' live',live:lv}:q0;p.q=q;p.avg=p.cost/p.qty;p.lots.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+    const q0=S.quotes[p.t],lv=S.live[p.t],q=withExt(q0&&lv?{...q0,last:lv.last,prevClose:lv.prevClose,asOf:lv.day+' live',live:lv}:q0);p.q=q;p.avg=p.cost/p.qty;p.lots.sort((a,b)=>(a.date||'').localeCompare(b.date||''));
     if(q&&q.last!=null){
       const qd=(q.asOf||'').slice(0,10);
       p.mv=p.qty*q.last;p.pl=p.mv-p.cost;
@@ -442,9 +442,12 @@ function stats(pr){
   return {dates,n,beta:cv/vm,vol,sharpe:(mp*252-rf)/vol,rf,ip,im,ret:ip[n]/100-1,mret:im[n]/100-1,corr:cv/Math.sqrt(vp*vm)};
 }
 
+// With the after-hours toggle on, a stock's current price is its latest extended-hours print and
+// the day move runs from the prior close through that print. Off, prices stop at the 4 pm close.
+function withExt(q){if(!q||!S.xh||!q.ext)return q;return {...q,last:q.ext.last,asOf:q.ext.asOf+(q.ext.session==='pre'?' pre-market':' after hours'),regClose:q.ext.close,xh:q.ext};}
 function watchRows(){
   const held=new Set(S.lots.map(l=>l.ticker));
-  return (S.watchList||[]).filter(t=>!held.has(t)).map(t=>{const q0=S.watch[t],lv=S.live[t],q=q0&&lv?{...q0,last:lv.last,prevClose:lv.prevClose,asOf:lv.day+' live',live:lv}:q0;
+  return (S.watchList||[]).filter(t=>!held.has(t)).map(t=>{const q0=S.watch[t],lv=S.live[t],q=withExt(q0&&lv?{...q0,last:lv.last,prevClose:lv.prevClose,asOf:lv.day+' live',live:lv}:q0);
     return {t,q,dayPct:q?.prevClose?q.last/q.prevClose-1:null,up:q?.target?.avg?q.target.avg/q.last-1:null};});
 }
 
@@ -514,7 +517,8 @@ function render(){
 // ---------- always on screen: stamp, summary strip, alerts
 function chrome(M){
   const {rows,pr,T}=M,loaded=S.got.lots,lat=S.market.meta?.updated||0,lag=S.delayed?', 15 minutes delayed':'';
-  $('stamp').textContent=!loaded?'Loading portfolio…':S.note?S.note:lat?`Prices from Alpha Vantage${lag}. Last updated ${new Date(lat).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} your time; refreshes every minute while the US market is open.`:'Waiting for the first prices from Alpha Vantage. This takes a minute or two after the app starts.';
+  const anyExt=S.xh&&Object.values(S.quotes).some(q=>q.ext);
+  $('stamp').textContent=!loaded?'Loading portfolio…':S.note?S.note:anyExt?`Showing pre-market and after-hours prices${lag}; day moves run from the prior close through the latest extended-hours print. Turn the toggle off for closing prices.`:lat?`Prices from Alpha Vantage${lag}. Last updated ${new Date(lat).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})} your time; refreshes every minute while the US market is open.`:'Waiting for the first prices from Alpha Vantage. This takes a minute or two after the app starts.';
   if(loaded){
     const spx=S.idx.SPX,sq=spx&&(S.live[spx.etf]||spx),sd=sq?.prevClose?sq.last/sq.prevClose-1:null;
     const pd=pr.length&&T.mv-T.day?T.day/(T.mv-T.day):null,rel=pd!=null&&sd!=null?pd-sd:null;
@@ -593,7 +597,7 @@ function rPositions(M){
     let h='<thead><tr>'+PC.map(c=>`<th data-s="${c.k}"${x(c)} tabindex="0"${col.k===c.k?` aria-sort="${dir>0?'ascending':'descending'}"`:''}>${c.h}</th>`).join('')+'</tr></thead><tbody>';
     for(const r of sorted){const q=r.q||{},hit=fired.get(r.t);
       h+=`<tr class="pos" data-t="${esc(r.t)}" tabindex="0"><td><div class="tk">${esc(r.t)}</div><div class="nm">${esc(q.name||'Awaiting market data')}</div></td>
-      <td class="num">${nf(q.last)}</td>
+      <td class="num">${nf(q.last)}${q.xh?`<div class="nm" style="max-width:none" title="Regular close ${nf(q.regClose)}">${q.xh.session==='pre'?'pre-mkt':'after hrs'} ${pct(q.xh.chgPct/100)}</div>`:''}</td>
       <td><span class="chip ${cls(r.dayPct)}"${hit?` title="Crossed your ${nf(hit.threshold,1)}% alert"`:''}>${hit?'<span aria-hidden="true">&#9679; </span><span class="sr">Alert: </span>':''}${pct(r.dayPct)}</span><div class="xs num ${cls(r.day)}">${susd(r.day)}</div></td>
       <td class="num x ${cls(r.day)}">${susd(r.day)}</td><td class="num ${cls(r.pl)}">${susd(r.pl)}<div class="xs">${pct(r.mv!=null?r.pl/r.cost:null)}</div></td><td class="num x ${cls(r.pl)}">${pct(r.mv!=null?r.pl/r.cost:null)}</td>
       <td class="num x">${nf(r.qty,0)}</td><td class="num x">${nf(r.avg)}</td><td class="num x">${nf(q.target?.avg)}</td>
@@ -1042,6 +1046,9 @@ function confirmDelete(ticker,sub){return new Promise(res=>{const d=$('cdlg');$(
   $('cdYes').onclick=()=>done(true);$('cdNo').onclick=()=>done(false);d.oncancel=e=>{e.preventDefault();done(false);};d.showModal();$('cdNo').focus();});}
 
 // ---------- interactions
+try{S.xh=localStorage.getItem('epb_xh')==='1';}catch(e){S.xh=false;}
+const xhPaint=()=>{$('xhBtn').textContent='After hours: '+(S.xh?'on':'off');$('xhBtn').setAttribute('aria-pressed',String(S.xh));};xhPaint();
+$('xhBtn').addEventListener('click',()=>{S.xh=!S.xh;try{localStorage.setItem('epb_xh',S.xh?'1':'0');}catch(e){}xhPaint();render();});
 $('tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(b)setTab(b.dataset.tab);});
 document.addEventListener('click',e=>{
   const go=e.target.closest('[data-go]');if(go){setTab(go.dataset.go);return;}

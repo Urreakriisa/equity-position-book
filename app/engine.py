@@ -114,11 +114,18 @@ class Engine:
             try:
                 symbols = await asyncio.to_thread(lambda: self.held() + self.etfs() + self.watchlist())
                 await asyncio.gather(*(self._fresh("quote", s, 0, self._load_quote) for s in dict.fromkeys(symbols)))
+                if afterhours.extended_active(now_ny()):
+                    # extended-hours prices for the book: one intraday call per symbol, every four minutes
+                    async def load(s):
+                        return {"rows": await self.av.intraday_extended(s)}
+                    for s in dict.fromkeys(symbols):
+                        await self._fresh("xh", s, 240, load, quiet=True)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("quote loop")
-            await asyncio.sleep(self.quote_interval if market_open() else 900)
+            await asyncio.sleep(self.quote_interval if market_open() else
+                                240 if afterhours.extended_active(now_ny()) else 900)
 
     async def _slow_loop(self):
         while True:
@@ -542,6 +549,19 @@ class Engine:
                          "l": [r[3] for r in rows], "c": [r[4] for r in rows]}}
 
     # ---- what the page reads -----------------------------------------------
+    def _ext_view(self, sym: str, view: dict | None) -> dict | None:
+        """The latest extended-hours price when it belongs to the session after
+        the quote's own day: {last, asOf, close, chgPct}."""
+        if not view:
+            return None
+        rows = (self.store.get(f"xh:{sym}") or {}).get("rows")
+        sp = afterhours.split_bars(rows) if rows else None
+        if not sp or not sp["ext"] or sp["closeDay"] < view["asOf"][:10]:
+            return None
+        ts, px = sp["ext"][-1]
+        return {"last": px, "asOf": ts, "close": sp["close"], "chgPct": round((px / sp["close"] - 1) * 100, 2),
+                "session": "pre" if ts[11:16] < "09:30" else "after"}
+
     def _quote_view(self, sym: str) -> dict | None:
         """Latest price for a symbol: the live quote, else the last close."""
         q, h = self.store.get(f"quote:{sym}"), self.store.get(f"hist:{sym}")
@@ -574,7 +594,7 @@ class Engine:
                 continue
             ov = self.store.get(f"ov:{s}") or {}
             closes = [r[4] for r in (self.store.get(f"hist:{s}") or {}).get("rows", [])]
-            quotes[s] = {**view, "name": ov.get("name") or s, "target": ov.get("target"),
+            quotes[s] = {**view, "ext": self._ext_view(s, view), "name": ov.get("name") or s, "target": ov.get("target"),
                          "beta5y": ov.get("beta5y"), **self.fundamentals(s),
                          "ma50": sma(closes, 50) or ov.get("ma50"),
                          "ma200": sma(closes, 200) or ov.get("ma200")}
@@ -607,7 +627,7 @@ class Engine:
             if not view:
                 continue
             closes = [r[4] for r in (self.store.get(f"hist:{s}") or {}).get("rows", [])]
-            watch[s] = {**view, "name": ov.get("name") or s, "target": ov.get("target"),
+            watch[s] = {**view, "ext": self._ext_view(s, view), "name": ov.get("name") or s, "target": ov.get("target"),
                         "beta5y": ov.get("beta5y"), "ma200": sma(closes, 200) or ov.get("ma200"),
                         **self.fundamentals(s)}
             if s not in live and (lv := self._live(s)):
