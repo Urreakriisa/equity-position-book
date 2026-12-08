@@ -704,8 +704,10 @@ def test_after_hours_index_rebuild(client):
     # through the engine: member lists with weights, one intraday call per member, cached four minutes
     eng, fake = client.engine, client.fake
     fake.members = [f"M{i:02d}" for i in range(35)]
+    assert client.get("/api/afterhours").status_code == 200 and client.get("/indexes").status_code == 200   # public, no sign-in
+    assert client.get("/api/state").status_code == 401
+    assert "Portfolio" not in client.get("/indexes").text.split("<body>")[1].split("<section")[0]
     client.post("/login", data={"password": "view-pass"})
-    assert client.get("/api/afterhours").status_code == 200
     load(eng, eng.etfs())
     asyncio.run(eng._fresh("idx", "DJI", 0, eng._load_index))
     asyncio.run(eng.extended_pass(codes=("DJI",)))

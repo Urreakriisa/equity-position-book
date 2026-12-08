@@ -80,7 +80,8 @@ Alpha Vantage endpoint is missing from the plan.
 
 ## After-hours indexes (`/indexes`)
 
-A second page, installable to the Home Screen as its own app, shows the Dow,
+A second page, public (no password) and installable to the Home Screen as its
+own app, shows the Dow,
 S&P 500 and Nasdaq-100 in pre-market and after-hours trading. Alpha Vantage's
 quotes stop at the close, so each index is rebuilt from its members' intraday
 bars with extended hours (`TIME_SERIES_INTRADAY`, 5-minute, 15 minutes
@@ -134,7 +135,9 @@ with made-up market data and no key, run the `tests/run_local.py` module
 
 ## Security notes
 
-- Everything except the sign-in page and `/healthz` needs the password.
+- Everything except the sign-in page, `/healthz` and the after-hours index page
+  (`/indexes` and its two read-only endpoints, which carry no portfolio data)
+  needs the password.
 - The Alpha Vantage key lives only in Railway's variables. It is never sent to
   the browser or written to logs.
 - No positions or keys are stored in this repository. Positions live in the

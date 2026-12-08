@@ -53,7 +53,7 @@ a.btn,button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(
       <h1>After-Hours Indexes</h1>
       <div class="stamp" id="stamp">Loading…</div>
     </div>
-    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="sess" id="sess">—</span><a class="btn" href="/">Portfolio</a></div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="sess" id="sess">—</span></div>
   </header>
   <div class="cards" id="cards"><div class="card"><div class="empty">Index levels load in a moment.</div></div></div>
   <section class="panel">
@@ -102,7 +102,7 @@ async function loadPath(code,close){
   try{const r=await fetch('/api/afterhours/path?code='+code,{credentials:'same-origin'});if(!r.ok)return;const j=await r.json();paths[code]=j;spark(code,j.path,close);}catch(e){}
 }
 async function tick(){
-  try{const r=await fetch('/api/afterhours',{credentials:'same-origin'});if(r.status===401){location.href='/login?next=/indexes';return;}const D=await r.json();render(D);}
+  try{const r=await fetch('/api/afterhours',{credentials:'same-origin'});const D=await r.json();render(D);}
   catch(e){$('stamp').textContent='Could not reach the server. Retrying.';}
   try{const h=await (await fetch('/healthz')).json();$('build').textContent=`Build ${h.build}${h.commit?' ('+h.commit+')':''}`;}catch(e){}
 }

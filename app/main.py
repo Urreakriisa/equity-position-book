@@ -139,7 +139,7 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
     def after_login(request: Request) -> str:
         """Where to go after signing in: only paths inside this app."""
         nxt = request.query_params.get("next", "")
-        return nxt if nxt in ("/indexes",) else "/"
+        return nxt if nxt in () else "/"
 
     def login_page(request: Request, message: str = "", status: int = 200) -> HTMLResponse:
         html = (HERE / "templates" / "login.html").read_text()
@@ -184,10 +184,10 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
             return RedirectResponse("/login", 303)
         return FileResponse(HERE / "templates" / "index.html", media_type="text/html")
 
+    # The after-hours index page is public: it shows market indexes only, nothing
+    # about the portfolio, and the API behind it returns no positions or settings.
     @app.get("/indexes")
-    def indexes_page(request: Request):
-        if not role(request):
-            return RedirectResponse("/login?next=/indexes", 303)
+    def indexes_page():
         return FileResponse(HERE / "templates" / "indexes.html", media_type="text/html")
 
     @app.get("/indexes.webmanifest")
@@ -195,13 +195,11 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         return FileResponse(HERE / "static" / "indexes.webmanifest", media_type="application/manifest+json")
 
     @app.get("/api/afterhours")
-    def api_afterhours(request: Request):
-        need(request)
+    def api_afterhours():
         return engine.extended()
 
     @app.get("/api/afterhours/path")
-    def api_afterhours_path(request: Request, code: str = "SPX"):
-        need(request)
+    def api_afterhours_path(code: str = "SPX"):
         if code not in afterhours.INDEXES:
             raise HTTPException(404, "Unknown index")
         x = store.get(f"ah:{code}") or {}
