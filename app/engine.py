@@ -341,9 +341,14 @@ class Engine:
         await asyncio.sleep(45)
         while True:
             try:
+                ses = afterhours.session(now_ny())
                 if afterhours.extended_active(now_ny()):
                     await self.extended_pass()
                     await asyncio.sleep(60)
+                elif ses == "overnight":
+                    # the 24-hour venues trade thinly all night: one pass every half hour
+                    await self.extended_pass()
+                    await asyncio.sleep(1800)
                 elif self.extended_stale():
                     await self.extended_pass()
                     # still stale after a pass (a holiday, or no bars yet): try again in half an hour

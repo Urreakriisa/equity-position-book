@@ -72,7 +72,8 @@ const cls=v=>v>0?'up':v<0?'dn':'';
 const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const dl=d=>d?MON[+d.slice(5,7)-1]+' '+(+d.slice(8,10)):'';
 const tm=ts=>ts?(({h,m})=>`${(h%12)||12}:${m} ${h<12?'AM':'PM'} ET`)({h:+ts.slice(11,13),m:ts.slice(14,16)}):'';
-const SESS={pre:['Pre-market',1],regular:['Regular session',0],after:['After hours',1],overnight:['Overnight',0],closed:['Weekend',0]};
+const SESS={pre:['Pre-market',1],regular:['Regular session',0],after:['After hours',1],overnight:['Overnight',1],closed:['Weekend',0]};
+const sessOf=ts=>{const t=ts.slice(11,16);return t<'04:00'||t>='20:00'?'overnight':t<'09:30'?'pre-market':'after hours';};
 const paths={};
 function spark(code,pts,close){const box=$('sp-'+code);if(!box||!pts||pts.length<2)return;const W=300,H=72,m=6;
   const ys=pts.map(p=>p[1]).concat([close]),lo=Math.min(...ys),hi=Math.max(...ys),pad=(hi-lo)*.1||1;
@@ -83,15 +84,16 @@ function render(D){
   const [sl,on]=SESS[D.session]||['—',0];$('sess').textContent=sl;$('sess').className='sess'+(on?' on':'');
   const f=D.feeds||{};
   $('stamp').textContent=D.session==='after'||D.session==='pre'?`${sl} now; levels refresh every few minutes, 15 minutes delayed. New York time ${D.now.slice(11)}.`
-    :D.session==='regular'?'The regular session is open: the portfolio page has live index levels. These cards hold the last pre-market reading until 4 pm.'
+    :D.session==='regular'?'The regular session is open. These cards hold the last pre-market reading until 4 pm.'
+    :D.session==='overnight'?`Overnight session (8 PM to 4 AM ET): thin trading on the 24-hour venues, so moves can be noisy. Levels refresh every half hour, 15 minutes delayed. New York time ${D.now.slice(11)}.`
     :'Markets are between sessions. The cards show the last extended-hours reading; the rebuild resumes at 4:00 AM ET (pre-market) and 4:00 PM ET (after hours).'+(f.xh==='failed'?' The extended-hours bars are not available from the data provider right now.':'');
   $('cards').innerHTML=D.indexes.map(x=>{
     if(!x.ready)return `<div class="card"><h2>${esc(x.name)}</h2><div class="empty">${f.xh==='failed'?'Extended-hours bars are not available from the data provider.':x.members?`Waiting for the first pass over ${x.members} members.`:'Waiting for the member list.'}</div></div>`;
-    const c=x.chgPct,sessLabel=x.asOf?(x.asOf.slice(11,16)<'09:30'?'pre-market':'after hours'):'';
+    const c=x.chgPct,sessLabel=x.asOf?sessOf(x.asOf):'';
     return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2>${esc(x.name)}</h2><span class="d">${x.asOf?`as of ${tm(x.asOf)}, ${dl(x.asOf)}`:'no extended-hours trades yet'}</span></div>
       <div><div class="lvl num">${x.level!=null?nf(x.level,2):pct(c,2)}</div><div class="chg num ${cls(c)}">${x.level!=null?spts(x.chg)+' · ':''}${pct(c,2)} ${sessLabel}</div></div>
       <div class="spark" id="sp-${x.code}"></div>
-      <div class="d">${x.level!=null?`From a ${nf(x.close,2)} close on ${dl(x.closeDay)}${x.closeExact?'':' (close scaled from the ETF)'}. `:''}${x.traded} of ${x.priced} members have traded; ${(x.covered*100).toFixed(1)}% of the index weight is priced.</div>
+      <div class="d">${x.level!=null?`From a ${nf(x.close,2)} close on ${dl(x.closeDay)}${x.closeExact?'':' (close scaled from the ETF)'}. `:''}${x.traded} of ${x.priced} members have traded; ${(x.covered*100).toFixed(1)}% of the index weight is priced. All times are US Eastern.</div>
       <div class="bar" title="Share of the index weight priced"><i style="width:${(x.covered*100).toFixed(1)}%"></i></div>
       ${x.up.length||x.down.length?`<div class="movers"><div><b>Leading</b>${x.up.map(m=>`<span><span>${esc(m.t)}</span><span class="num up">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div><div><b>Lagging</b>${x.down.map(m=>`<span><span>${esc(m.t)}</span><span class="num dn">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div></div>`:''}
       ${x.etf?`<div class="etf">Cross-check: ${esc(x.etf.symbol)}, the ETF, is ${pct(x.etf.chgPct,2)} in extended trading as of ${tm(x.etf.asOf)}${Math.abs(x.etf.chgPct-c)>=.15?' — a wider gap than usual, so treat the level as approximate':''}.</div>`:''}
