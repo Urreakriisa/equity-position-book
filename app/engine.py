@@ -331,12 +331,16 @@ class Engine:
         """During pre-market and after-hours, rebuild the Dow, S&P 500 and
         Nasdaq-100 from their members' extended-hours bars, smallest index first
         so it updates often; about 630 calls per full pass."""
-        await asyncio.sleep(90)
+        await asyncio.sleep(45)
         while True:
             try:
                 if afterhours.extended_active(now_ny()):
                     await self.extended_pass()
                     await asyncio.sleep(60)
+                elif self.extended_stale():
+                    await self.extended_pass()
+                    # still stale after a pass (a holiday, or no bars yet): try again in half an hour
+                    await asyncio.sleep(1800 if self.extended_stale() else 60)
                 else:
                     await asyncio.sleep(120)
             except asyncio.CancelledError:
@@ -344,6 +348,16 @@ class Engine:
             except Exception:
                 log.exception("extended-hours loop")
                 await asyncio.sleep(300)
+
+    def extended_stale(self) -> bool:
+        """True when any index has no reading for the latest completed session,
+        e.g. right after a restart: the bars for that session still exist."""
+        day = last_session()
+        for code in afterhours.INDEXES:
+            x = self.store.get(f"ah:{code}") or {}
+            if not x.get("ready") or (x.get("closeDay") or "") < day:
+                return True
+        return False
 
     async def extended_pass(self, codes=("DJI", "NDX", "SPX")) -> None:
         for etf in MEMBER_ETFS:

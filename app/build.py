@@ -2,7 +2,7 @@
 import os
 import time
 
-BUILD = 27
+BUILD = 28
 COMMIT = (os.environ.get("RAILWAY_GIT_COMMIT_SHA") or "")[:7]
 STARTED = time.time()
 
