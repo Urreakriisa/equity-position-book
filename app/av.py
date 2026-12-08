@@ -212,11 +212,16 @@ def parse_estimates(data: dict, today: str) -> dict:
 
 def parse_etf(data: dict) -> list[str]:
     """ETF_PROFILE -> the tickers it holds (cash and futures lines are dropped)."""
-    out = []
+    return list(parse_etf_weights(data))
+
+
+def parse_etf_weights(data: dict) -> dict[str, float]:
+    """ETF_PROFILE -> ticker -> portfolio weight, in holding order."""
+    out: dict[str, float] = {}
     for h in data.get("holdings") or []:
         sym = str(h.get("symbol", "")).strip().upper().replace(".", "-")
         if SYMBOL.match(sym) and sym not in out:
-            out.append(sym)
+            out[sym] = _f(h.get("weight")) or 0.0
     if not out:
         raise AVError("no ETF holdings returned")
     return out
@@ -318,4 +323,12 @@ class AlphaVantage:
         return parse_estimates(await self._call(function="EARNINGS_ESTIMATES", symbol=symbol), today)
 
     async def etf_holdings(self, symbol: str) -> list[str]:
-        return parse_etf(await self._call(function="ETF_PROFILE", symbol=symbol))
+        return list(await self.etf_weights(symbol))
+
+    async def etf_weights(self, symbol: str) -> dict[str, float]:
+        return parse_etf_weights(await self._call(function="ETF_PROFILE", symbol=symbol))
+
+    async def intraday_extended(self, symbol: str) -> list[list]:
+        """5-minute bars including pre-market, after-hours and overnight trades."""
+        return parse_intraday(await self._call(True, function="TIME_SERIES_INTRADAY", symbol=symbol,
+                                               interval="5min", outputsize="compact", extended_hours="true"))

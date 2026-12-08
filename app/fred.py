@@ -12,7 +12,7 @@ import httpx
 from .av import AVError
 
 URL = "https://fred.stlouisfed.org/graph/fredgraph.csv"
-SERIES = {"SPX": "SP500", "DJI": "DJIA", "IXIC": "NASDAQCOM"}
+SERIES = {"SPX": "SP500", "DJI": "DJIA", "IXIC": "NASDAQCOM", "NDX": "NASDAQ100"}
 
 
 def parse(text: str) -> dict[str, float]:

@@ -32,7 +32,7 @@ input:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline
 </style>
 </head>
 <body>
-<form method="post" action="/login">
+<form method="post" action="/login?next={{next}}">
   <h1>Equity Position Book</h1>
   <p>Enter the portfolio password to continue.</p>
   <div style="display:flex;flex-direction:column;gap:6px">

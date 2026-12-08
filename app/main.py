@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import build
+from . import afterhours, build
 from .av import AlphaVantage, AVError
 from .engine import PRESET_WATCH, Engine
 from .push import Push, clean_subscription
@@ -136,20 +136,26 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
     # ---- sign-in -----------------------------------------------------------
     fails: dict[str, list[float]] = {}
 
-    def login_page(message: str = "", status: int = 200) -> HTMLResponse:
+    def after_login(request: Request) -> str:
+        """Where to go after signing in: only paths inside this app."""
+        nxt = request.query_params.get("next", "")
+        return nxt if nxt in ("/indexes",) else "/"
+
+    def login_page(request: Request, message: str = "", status: int = 200) -> HTMLResponse:
         html = (HERE / "templates" / "login.html").read_text()
-        return HTMLResponse(html.replace("{{message}}", message), status_code=status)
+        html = html.replace("{{message}}", message).replace("{{next}}", after_login(request))
+        return HTMLResponse(html, status_code=status)
 
     @app.get("/login")
     def login_form(request: Request):
-        return RedirectResponse("/", 303) if role(request) else login_page()
+        return RedirectResponse(after_login(request), 303) if role(request) else login_page(request)
 
     @app.post("/login")
     async def login(request: Request):
         ip = (request.headers.get("x-forwarded-for") or (request.client.host if request.client else "?")).split(",")[0].strip()
         recent = [t for t in fails.get(ip, []) if time.time() - t < 600]
         if len(recent) >= 8:
-            return login_page("Too many attempts. Wait ten minutes and try again.", 429)
+            return login_page(request, "Too many attempts. Wait ten minutes and try again.", 429)
         form = await request.form()
         pw = str(form.get("password", "")).strip()  # pasted passwords often carry a stray space/newline
         got = None
@@ -160,11 +166,11 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         if not got:
             fails[ip] = recent + [time.time()]
             msg = "That password is not right." if edit_pw else "This app has no password set yet. Add APP_PASSWORD in Railway."
-            return login_page(msg, 401)
+            return login_page(request, msg, 401)
         fails.pop(ip, None)
         request.session.clear()
         request.session["role"] = got
-        return RedirectResponse("/", 303)
+        return RedirectResponse(after_login(request), 303)
 
     @app.post("/logout")
     def logout(request: Request):
@@ -177,6 +183,29 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         if not role(request):
             return RedirectResponse("/login", 303)
         return FileResponse(HERE / "templates" / "index.html", media_type="text/html")
+
+    @app.get("/indexes")
+    def indexes_page(request: Request):
+        if not role(request):
+            return RedirectResponse("/login?next=/indexes", 303)
+        return FileResponse(HERE / "templates" / "indexes.html", media_type="text/html")
+
+    @app.get("/indexes.webmanifest")
+    def indexes_manifest():
+        return FileResponse(HERE / "static" / "indexes.webmanifest", media_type="application/manifest+json")
+
+    @app.get("/api/afterhours")
+    def api_afterhours(request: Request):
+        need(request)
+        return engine.extended()
+
+    @app.get("/api/afterhours/path")
+    def api_afterhours_path(request: Request, code: str = "SPX"):
+        need(request)
+        if code not in afterhours.INDEXES:
+            raise HTTPException(404, "Unknown index")
+        x = store.get(f"ah:{code}") or {}
+        return {"code": code, "path": x.get("levels") or x.get("path") or [], "asOf": x.get("asOf")}
 
     @app.get("/sw.js")
     def service_worker():

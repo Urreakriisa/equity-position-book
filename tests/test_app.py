@@ -119,9 +119,9 @@ def test_seed_edit_and_state(client):
     q = st["quotes"]["NVDA"]
     assert q["last"] > 0 and q["prevClose"] > 0 and q["target"]["avg"] > 0 and q["ma200"] > 0
     assert st["live"]["NVDA"]["day"] == "2026-10-07" and st["market"]["rates"]["tbill3m"] == 4.21
-    assert len(st["market"]["indexes"]["list"]) == 4 and len(st["news"]) == 3 * len(held)
+    assert len(st["market"]["indexes"]["list"]) == 5 and len(st["news"]) == 3 * len(held)
     hist = client.get("/api/history").json()
-    assert set(hist) == set(held) | {"SPY", "DIA", "ONEQ", "IWM"} and len(hist["NVDA"]["c"]) == 320
+    assert set(hist) == set(held) | {"SPY", "DIA", "ONEQ", "QQQ", "IWM"} and len(hist["NVDA"]["c"]) == 320
     assert hist["NVDA"]["d"][-1] == "2026-10-06"
 
     # edit: change one lot, drop one, add one
@@ -672,3 +672,53 @@ def test_index_levels_from_fred(client):
     hist = client.get("/api/history").json()
     assert "^IXIC" in hist and "^SPX" in hist and "^DJI" not in hist and len(hist["^IXIC"]["d"]) == len(hist["^IXIC"]["c"])
     assert hist["^IXIC"]["d"][-1] < hist["ONEQ"]["d"][-1]                            # FRED lags a day
+
+
+def test_after_hours_index_rebuild(client):
+    from app import afterhours
+    from app.av import parse_etf_weights
+    # the pure rebuild: a price-weighted index of two stocks, one trades after hours
+    bars = {"A": [["2026-12-07 15:55", 10, 10, 10, 10], ["2026-12-07 16:00", 10, 10, 10, 10], ["2026-12-07 16:30", 11, 11, 11, 11]],
+            "B": [["2026-12-07 15:55", 30, 30, 30, 30], ["2026-12-07 16:00", 30, 30, 30, 30]],
+            "C": []}
+    r = afterhours.rebuild("DJI", {"A": 1, "B": 1, "C": 1}, bars, 1000.0)
+    assert r["ready"] and r["priced"] == 2 and r["traded"] == 1 and r["missing"] == ["C"]
+    assert r["ratio"] == round(41 / 40, 6) and r["level"] == 1025.0 and r["asOf"] == "2026-12-07 16:30"
+    assert r["up"] == [{"t": "A", "chg": 0.1}] and r["down"] == [] and r["levels"] == [["2026-12-07 16:30", 1025.0]]
+    # cap-weighted: weights, not prices, decide
+    r = afterhours.rebuild("SPX", {"A": 0.9, "B": 0.1}, bars, 100.0)
+    assert abs(r["ratio"] - (0.9 * 1.1 + 0.1 * 1.0)) < 1e-6 and r["covered"] == 1.0
+    # the next morning's pre-market bars belong to the previous close, regular bars are skipped
+    sp = afterhours.split_bars([["2026-12-05 16:00", 1, 1, 1, 50], ["2026-12-05 17:00", 1, 1, 1, 51],
+                                ["2026-12-08 08:00", 1, 1, 1, 52], ["2026-12-08 09:35", 1, 1, 1, 60]])
+    assert sp["closeDay"] == "2026-12-08" and sp["close"] == 60 and sp["ext"] == []
+    sp = afterhours.split_bars([["2026-12-05 16:00", 1, 1, 1, 50], ["2026-12-05 17:00", 1, 1, 1, 51], ["2026-12-08 08:00", 1, 1, 1, 52]])
+    assert sp["close"] == 50 and [p for _, p in sp["ext"]] == [51, 52]
+    assert afterhours.split_bars([["2026-12-05 08:00", 1, 1, 1, 1]]) is None
+    import datetime as dt
+    ny = lambda h, m=0, wd=0: dt.datetime(2026, 12, 7 + wd, h, m)      # Dec 7 2026 is a Monday
+    assert [afterhours.session(ny(h)) for h in (3, 4, 9, 10, 16, 19, 20)] == ["overnight", "pre", "pre", "regular", "after", "after", "overnight"]
+    assert afterhours.session(ny(10, 0, 5)) == "closed" and afterhours.extended_active(ny(17)) and not afterhours.extended_active(ny(12))
+    assert parse_etf_weights({"holdings": [{"symbol": "GS", "weight": "0.099"}, {"symbol": "n/a", "weight": "0.001"}]}) == {"GS": 0.099}
+
+    # through the engine: member lists with weights, one intraday call per member, cached four minutes
+    eng, fake = client.engine, client.fake
+    fake.members = [f"M{i:02d}" for i in range(35)]
+    client.post("/login", data={"password": "view-pass"})
+    assert client.get("/api/afterhours").status_code == 200
+    load(eng, eng.etfs())
+    asyncio.run(eng._fresh("idx", "DJI", 0, eng._load_index))
+    asyncio.run(eng.extended_pass(codes=("DJI",)))
+    D = client.get("/api/afterhours").json()
+    dji = next(x for x in D["indexes"] if x["code"] == "DJI")
+    assert dji["ready"] and dji["members"] == 30 and dji["priced"] == 30 and 0 < dji["traded"] < 30
+    assert dji["level"] > 10000 and abs(dji["level"] / dji["close"] - dji["ratio"]) < 1e-6 and dji["etf"]["symbol"] == "DIA"
+    assert "path" not in dji and D["session"] in ("pre", "regular", "after", "overnight", "closed")
+    p = client.get("/api/afterhours/path?code=DJI").json()
+    assert p["path"] and p["path"][-1][1] == dji["level"] and client.get("/api/afterhours/path?code=XXX").status_code == 404
+    n = sum(1 for c in fake.calls if c[0] == "xh")
+    asyncio.run(eng.extended_pass(codes=("DJI",)))
+    assert sum(1 for c in fake.calls if c[0] == "xh") == n                  # bars cached, no new calls
+    tape = {x["sym"]: x for x in client.get("/api/state").json()["market"]["indexes"]["list"]}
+    assert tape["DJI"]["ext"]["level"] == dji["level"] and tape["NDX"]["name"].startswith("Nasdaq-100")
+    assert client.get("/indexes").status_code == 200 and client.get("/indexes.webmanifest").json()["start_url"] == "/indexes"

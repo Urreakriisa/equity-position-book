@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>After-Hours Indexes</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#eef1f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c1117" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Indexes">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-180.png">
+<link rel="manifest" href="/indexes.webmanifest">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{--bg:#eef1f4;--surface:#fff;--sunk:#f6f8fa;--ink:#101922;--muted:#566575;--line:#d9e0e7;--accent:#2f62e0;--up:#0c7a4b;--dn:#c0342c;--up-bg:#e3f4ec;--dn-bg:#fbe9e7;--warn:#8a5a00;--warn-bg:#fbf0d9;--sans:"Archivo","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--bg:#0c1117;--surface:#141b23;--sunk:#10161d;--ink:#e7edf3;--muted:#8a9aab;--line:#25313d;--accent:#4f7ee6;--up:#3fcf8e;--dn:#ff7166;--up-bg:#12301f;--dn-bg:#3a1a18;--warn:#e2b04a;--warn-bg:#33270f;color-scheme:dark}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.45}
+.wrap{max-width:1100px;margin:0 auto;padding:22px 20px 48px;display:flex;flex-direction:column;gap:18px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.up{color:var(--up)} .dn{color:var(--dn)} .mut{color:var(--muted)}
+h1{font-size:26px;font-weight:800;font-stretch:112%;letter-spacing:-.01em;margin:0}
+h2{font-size:12px;font-weight:700;font-stretch:110%;letter-spacing:.09em;text-transform:uppercase;margin:0;color:var(--muted)}
+header{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-end;justify-content:space-between}
+.stamp{color:var(--muted);font-size:12.5px;margin-top:4px;max-width:70ch}
+a.btn,button{font:inherit;cursor:pointer;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:7px 12px;font-weight:600;text-decoration:none}
+.sess{display:inline-block;font-weight:700;font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:4px;background:var(--sunk);border:1px solid var(--line);color:var(--muted)}
+.sess.on{background:var(--warn-bg);color:var(--warn);border-color:transparent}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px 18px;min-width:0;display:flex;flex-direction:column;gap:10px}
+.card .lvl{font-size:34px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+.card .chg{font-size:15px;font-weight:600}
+.card .d{font-size:12px;color:var(--muted)}
+.spark{height:72px}
+.spark svg{display:block;width:100%;height:100%}
+.movers{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;font-size:12.5px}
+.movers b{display:block;font-size:11px;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);margin-bottom:3px;font-weight:700}
+.movers span{display:flex;justify-content:space-between;gap:8px}
+.etf{font-size:12px;color:var(--muted);border-top:1px solid var(--line);padding-top:8px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px}
+.note{font-size:12.5px;color:var(--muted);max-width:80ch;margin:0}
+.empty{color:var(--muted);text-align:center;padding:22px}
+.bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent)}
+@media (max-width:560px){.wrap{padding-inline:14px}.card .lvl{font-size:30px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>After-Hours Indexes</h1>
+      <div class="stamp" id="stamp">Loading…</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="sess" id="sess">—</span><a class="btn" href="/">Portfolio</a></div>
+  </header>
+  <div class="cards" id="cards"><div class="card"><div class="empty">Index levels load in a moment.</div></div></div>
+  <section class="panel">
+    <h2>How these levels are built</h2>
+    <p class="note" style="margin-top:8px">Alpha Vantage's quotes stop at the 4 pm close, so each index is rebuilt from its members: every member's latest extended-hours trade against its regular close, weighted as the index is (market value for the S&amp;P 500 and Nasdaq-100, share price for the Dow), applied to the index's closing level. Members with no extended-hours trade yet count at their close. The S&amp;P 500 uses the 497 names and 99.9% of the weight that the SPY holdings list carries. Prices are 15 minutes delayed and a full pass over all three indexes takes about ten minutes, so the "as of" time on each card is the one that counts. The Nasdaq Composite has about 3,000 members and is not rebuilt; the Nasdaq-100 stands in for it. The closing level is the official close on the day FRED last published, moved by the tracking ETF since, so it can differ from the official close by a few hundredths of a percent. Not a quotation and not investment advice.</p>
+  </section>
+  <p class="note num" id="build" style="font-size:11.5px"></p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf=(v,d=2)=>v==null||!isFinite(v)?'—':v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d});
+const pct=(v,d=2)=>v==null||!isFinite(v)?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(d)+'%';
+const spts=v=>v==null?'—':(v>0?'+':v<0?'−':'')+nf(Math.abs(v),2);
+const cls=v=>v>0?'up':v<0?'dn':'';
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const dl=d=>d?MON[+d.slice(5,7)-1]+' '+(+d.slice(8,10)):'';
+const tm=ts=>ts?(({h,m})=>`${(h%12)||12}:${m} ${h<12?'AM':'PM'} ET`)({h:+ts.slice(11,13),m:ts.slice(14,16)}):'';
+const SESS={pre:['Pre-market',1],regular:['Regular session',0],after:['After hours',1],overnight:['Overnight',0],closed:['Weekend',0]};
+const paths={};
+function spark(code,pts,close){const box=$('sp-'+code);if(!box||!pts||pts.length<2)return;const W=300,H=72,m=6;
+  const ys=pts.map(p=>p[1]).concat([close]),lo=Math.min(...ys),hi=Math.max(...ys),pad=(hi-lo)*.1||1;
+  const X=i=>m+(W-2*m)*i/(pts.length-1),Y=v=>m+(H-2*m)*(1-(v-(lo-pad))/((hi+pad)-(lo-pad)));
+  const col=getComputedStyle(document.documentElement).getPropertyValue(pts[pts.length-1][1]>=close?'--up':'--dn').trim();
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true"><line x1="${m}" x2="${W-m}" y1="${Y(close)}" y2="${Y(close)}" stroke="currentColor" stroke-opacity=".35" stroke-dasharray="3 3"/><path d="${pts.map((p,i)=>(i?'L':'M')+X(i).toFixed(1)+' '+Y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round"/></svg>`;}
+function render(D){
+  const [sl,on]=SESS[D.session]||['—',0];$('sess').textContent=sl;$('sess').className='sess'+(on?' on':'');
+  const f=D.feeds||{};
+  $('stamp').textContent=D.session==='after'||D.session==='pre'?`${sl} now; levels refresh every few minutes, 15 minutes delayed. New York time ${D.now.slice(11)}.`
+    :D.session==='regular'?'The regular session is open: the portfolio page has live index levels. These cards hold the last pre-market reading until 4 pm.'
+    :'Markets are between sessions. The cards show the last extended-hours reading; the rebuild resumes at 4:00 AM ET (pre-market) and 4:00 PM ET (after hours).'+(f.xh==='failed'?' The extended-hours bars are not available from the data provider right now.':'');
+  $('cards').innerHTML=D.indexes.map(x=>{
+    if(!x.ready)return `<div class="card"><h2>${esc(x.name)}</h2><div class="empty">${f.xh==='failed'?'Extended-hours bars are not available from the data provider.':x.members?`Waiting for the first pass over ${x.members} members.`:'Waiting for the member list.'}</div></div>`;
+    const c=x.chgPct,sessLabel=x.asOf?(x.asOf.slice(11,16)<'09:30'?'pre-market':'after hours'):'';
+    return `<div class="card"><div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline"><h2>${esc(x.name)}</h2><span class="d">${x.asOf?`as of ${tm(x.asOf)}, ${dl(x.asOf)}`:'no extended-hours trades yet'}</span></div>
+      <div><div class="lvl num">${x.level!=null?nf(x.level,2):pct(c,2)}</div><div class="chg num ${cls(c)}">${x.level!=null?spts(x.chg)+' · ':''}${pct(c,2)} ${sessLabel}</div></div>
+      <div class="spark" id="sp-${x.code}"></div>
+      <div class="d">${x.level!=null?`From a ${nf(x.close,2)} close on ${dl(x.closeDay)}${x.closeExact?'':' (close scaled from the ETF)'}. `:''}${x.traded} of ${x.priced} members have traded; ${(x.covered*100).toFixed(1)}% of the index weight is priced.</div>
+      <div class="bar" title="Share of the index weight priced"><i style="width:${(x.covered*100).toFixed(1)}%"></i></div>
+      ${x.up.length||x.down.length?`<div class="movers"><div><b>Leading</b>${x.up.map(m=>`<span><span>${esc(m.t)}</span><span class="num up">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div><div><b>Lagging</b>${x.down.map(m=>`<span><span>${esc(m.t)}</span><span class="num dn">${pct(m.chg*100,1)}</span></span>`).join('')||'<span class="mut">—</span>'}</div></div>`:''}
+      ${x.etf?`<div class="etf">Cross-check: ${esc(x.etf.symbol)}, the ETF, is ${pct(x.etf.chgPct,2)} in extended trading as of ${tm(x.etf.asOf)}${Math.abs(x.etf.chgPct-c)>=.15?' — a wider gap than usual, so treat the level as approximate':''}.</div>`:''}
+    </div>`;}).join('');
+  for(const x of D.indexes)if(x.ready&&x.level!=null)loadPath(x.code,x.close);
+}
+async function loadPath(code,close){
+  try{const r=await fetch('/api/afterhours/path?code='+code,{credentials:'same-origin'});if(!r.ok)return;const j=await r.json();paths[code]=j;spark(code,j.path,close);}catch(e){}
+}
+async function tick(){
+  try{const r=await fetch('/api/afterhours',{credentials:'same-origin'});if(r.status===401){location.href='/login?next=/indexes';return;}const D=await r.json();render(D);}
+  catch(e){$('stamp').textContent='Could not reach the server. Retrying.';}
+  try{const h=await (await fetch('/healthz')).json();$('build').textContent=`Build ${h.build}${h.commit?' ('+h.commit+')':''}`;}catch(e){}
+}
+tick();setInterval(()=>{if(!document.hidden)tick();},60000);document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
+</script>
+</body>
+</html>

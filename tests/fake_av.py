@@ -115,10 +115,32 @@ class FakeAV:
         return {"fy1": row(8.0, 30), "fy2": row(9.5, 28), "q1": row(2.1, 25)}
 
     async def etf_holdings(self, sym):
+        return list(await self.etf_weights(sym))
+
+    async def etf_weights(self, sym):
         self.calls.append(("etf", sym))
         if not self.members:
             raise AVError("no ETF holdings returned")
-        return self.members[:40] if sym == "QQQ" else self.members
+        names = self.members[:40] if sym == "QQQ" else self.members[:30] if sym == "DIA" else self.members
+        n = len(names)
+        return {s: round(2 * (n - i) / (n * (n + 1)), 6) for i, s in enumerate(names)}   # descending, sums to 1
+
+    async def intraday_extended(self, sym):
+        """5-minute bars: a regular day closing at 16:00, then after-hours prints that drift
+        by a per-symbol amount; a few symbols have no after-hours trades at all."""
+        self.calls.append(("xh", sym))
+        k = sum(map(ord, sym))
+        day = self._rows(sym)[-1] if sym in self.history else None
+        close = day[4] if day else 100.0 + k % 50
+        d = day[0] if day else self.today
+        out = [[f"{d} 15:55", close, close, close, close], [f"{d} 16:00", close, close, close, close]]
+        if k % 7 == 0:
+            return out                                    # no extended-hours trades
+        drift = ((k % 11) - 5) / 1000                      # -0.5% .. +0.5%
+        for j, hm in enumerate(("16:05", "16:30", "17:00", "18:00")):
+            p = round(close * (1 + drift * (j + 1) / 4), 4)
+            out.append([f"{d} {hm}", p, p, p, p])
+        return out
 
     async def news(self, sym):
         self.calls.append(("news", sym))
@@ -129,8 +151,8 @@ class FakeAV:
 
     def index_closes(self, code):
         """Index closes in step with the ETF history, at an index-like level, through yesterday."""
-        etf = {"SPX": "SPY", "DJI": "DIA", "IXIC": "ONEQ"}[code]
-        mult = {"SPX": 8.6, "DJI": 92.0, "IXIC": 212.0}[code]
+        etf = {"SPX": "SPY", "DJI": "DIA", "IXIC": "ONEQ", "NDX": "QQQ"}[code]
+        mult = {"SPX": 8.6, "DJI": 92.0, "IXIC": 212.0, "NDX": 40.0}[code]
         rows = self._rows(etf)
         return {r[0]: round(r[4] * mult * (1 + 0.0002 * (i % 7)), 2) for i, r in enumerate(rows[:-1])}
 

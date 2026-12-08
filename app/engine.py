@@ -8,7 +8,7 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import analytics, build, econ, fred, ideas
+from . import afterhours, analytics, build, econ, fred, ideas
 from .av import AVError
 from .store import Store
 
@@ -18,15 +18,16 @@ HIST_ROWS = 760                       # about three years of sessions
 # Each index is charted through the ETF that tracks it (index data itself
 # needs a higher Alpha Vantage plan).
 INDEX_ETFS = {"SPX": ("S&P 500", "SPY"), "DJI": ("Dow Jones", "DIA"),
-              "IXIC": ("Nasdaq Composite", "ONEQ"), "RUT": ("Russell 2000", "IWM")}
+              "IXIC": ("Nasdaq Composite", "ONEQ"), "NDX": ("Nasdaq-100", "QQQ"), "RUT": ("Russell 2000", "IWM")}
 CHART_INDEXES = ("SPX", "DJI", "IXIC")
 # The list earlier builds pre-filled; kept only so it can be cleared once.
 OV_VERSION = 2                        # bump when the stored overview gains fields
 UNIVERSE_ETFS = ("SPY", "QQQ")        # the screen covers what these two hold
+MEMBER_ETFS = ("SPY", "QQQ", "DIA")   # index members, with weights, for the extended-hours rebuild
 WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
-         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)"}
+         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars"}
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
 
 
@@ -84,7 +85,7 @@ class Engine:
         if self.av is None:
             return
         self._tasks = [asyncio.create_task(self._quote_loop()), asyncio.create_task(self._slow_loop()),
-                       asyncio.create_task(self._universe_loop())]
+                       asyncio.create_task(self._universe_loop()), asyncio.create_task(self._extended_loop())]
 
     async def stop(self):
         for t in self._tasks:
@@ -322,7 +323,93 @@ class Engine:
         return await self.av.estimates(sym, now_ny().date().isoformat())
 
     async def _load_etf(self, sym):
-        return {"symbols": await self.av.etf_holdings(sym)}
+        weights = await self.av.etf_weights(sym)
+        return {"symbols": list(weights), "weights": weights}
+
+    # ---- extended-hours indexes --------------------------------------------
+    async def _extended_loop(self):
+        """During pre-market and after-hours, rebuild the Dow, S&P 500 and
+        Nasdaq-100 from their members' extended-hours bars, smallest index first
+        so it updates often; about 630 calls per full pass."""
+        await asyncio.sleep(90)
+        while True:
+            try:
+                if afterhours.extended_active(now_ny()):
+                    await self.extended_pass()
+                    await asyncio.sleep(60)
+                else:
+                    await asyncio.sleep(120)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("extended-hours loop")
+                await asyncio.sleep(300)
+
+    async def extended_pass(self, codes=("DJI", "NDX", "SPX")) -> None:
+        for etf in MEMBER_ETFS:
+            await self._fresh("etf", etf, WEEK, self._load_etf, quiet=True)
+        for code in codes:
+            spec = afterhours.INDEXES[code]
+            members = self.members(spec["etf"])
+            if not members:
+                continue
+            bars = {}
+            for sym in list(members) + [spec["etf"]]:
+                async def load(s):
+                    return {"rows": await self.av.intraday_extended(s)}
+                await self._fresh("xh", sym, 240, load, quiet=True)
+                rows = (self.store.get(f"xh:{sym}") or {}).get("rows")
+                if rows:
+                    bars[sym] = rows
+            await asyncio.to_thread(self._store_extended, code, members, bars)
+
+    def members(self, etf: str) -> dict[str, float]:
+        e = self.store.get(f"etf:{etf}") or {}
+        w = e.get("weights")
+        if not w and e.get("symbols"):                  # stored before weights were kept
+            w = {s: 1.0 for s in e["symbols"]}
+        return w or {}
+
+    def close_level(self, code: str) -> dict | None:
+        """The index's level at the latest regular close: the last FRED close
+        scaled by the tracking ETF's close since (exact on the FRED day itself)."""
+        lv = self.index_levels(code)
+        if not lv:
+            return None
+        etf = INDEX_ETFS[code][1]
+        rows = (self.store.get(f"hist:{etf}") or {}).get("rows") or []
+        q = self.store.get(f"quote:{etf}") or {}
+        day, px = (q.get("day"), q.get("last")) if q.get("day") and q["day"] > lv["date"] else (lv["date"], lv["etfClose"])
+        if rows and rows[-1][0] > (day or ""):
+            day, px = rows[-1][0], rows[-1][4]
+        return {"date": day, "level": lv["close"] * px / lv["etfClose"], "exact": day == lv["date"]}
+
+    def _store_extended(self, code: str, members: dict[str, float], bars: dict) -> None:
+        spec = afterhours.INDEXES[code]
+        cl = self.close_level(code)
+        out = afterhours.rebuild(code, members, bars, cl["level"] if cl else None)
+        if cl:
+            out["closeDate"], out["closeExact"] = cl["date"], cl["exact"]
+        etf_sp = afterhours.split_bars(bars.get(spec["etf"]) or []) if bars.get(spec["etf"]) else None
+        if etf_sp and etf_sp["ext"]:
+            out["etf"] = {"symbol": spec["etf"], "chgPct": round((etf_sp["ext"][-1][1] / etf_sp["close"] - 1) * 100, 3),
+                          "asOf": etf_sp["ext"][-1][0]}
+        out["at"] = time.time()
+        self.store.put(f"ah:{code}", out)
+
+    def extended(self) -> dict:
+        """Everything the after-hours page shows."""
+        now = now_ny()
+        out = {"session": afterhours.session(now), "now": now.strftime("%Y-%m-%d %H:%M"), "indexes": []}
+        for code in ("DJI", "SPX", "NDX"):
+            x = self.store.get(f"ah:{code}")
+            if x:
+                out["indexes"].append({k: v for k, v in x.items() if k != "path"})
+            else:
+                out["indexes"].append({"code": code, "name": afterhours.INDEXES[code]["name"], "ready": False,
+                                       "members": len(self.members(afterhours.INDEXES[code]["etf"]))})
+        out["feeds"] = {k: self.feed_status()[k] for k in ("xh", "etf", "idx")}
+        return out
 
     async def _load_calendar(self, _):
         """One call returns every scheduled report for three months; keep the
@@ -494,9 +581,12 @@ class Engine:
             # The tape shows the index at its own level when FRED closes are loaded: the last
             # index close scaled by the ETF's move since that close.
             level = round(lv_idx["close"] * view["last"] / lv_idx["etfClose"], 2) if lv_idx else view["last"]
+            ah = self.store.get(f"ah:{code}") or {}
+            ext = ({"level": ah.get("level"), "chgPct": ah["chgPct"], "asOf": ah["asOf"], "day": ah["closeDay"]}
+                   if ah.get("ready") and ah.get("asOf") and ah["closeDay"] >= view["asOf"][:10] else None)
             tape.append({"sym": code, "name": name if lv_idx else f"{name} ({etf})", "last": level,
                          "chgPct": round((view["last"] / view["prevClose"] - 1) * 100, 2),
-                         "asOf": view["asOf"][5:], "scaled": bool(lv_idx)})
+                         "asOf": view["asOf"][5:], "scaled": bool(lv_idx), "ext": ext})
         watch, watchlist = {}, self.watchlist()
         for s in watchlist:
             ov, view = self.store.get(f"ov:{s}") or {}, self._quote_view(s)
