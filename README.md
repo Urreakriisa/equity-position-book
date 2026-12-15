@@ -137,6 +137,10 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   names the classifier model) and stays off without them. It is shown on the
   tab but **not scored**: thresholds can only be set from its own history, so
   it collects 40 sessions first. `/healthz` reports it as `soc`.
+- **Public page:** `/barometer` shows the barometer alone with no sign-in, for
+  sharing: the reading, both sets of signs, the hypothetical stance, the paper
+  portfolios and the social index. It reads the public feed and shows nothing
+  about positions.
 - **Public feed:** `GET /api/barometer/feed` needs no sign-in and returns the
   reading, every sign of both sides and the paper portfolios as three small
   tables, with check totals. It carries market data and the typed-in survey

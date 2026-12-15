@@ -567,6 +567,7 @@ class Engine:
                            {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
+                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed")},
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
                            "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
                            "spxPortfolio": book[-1]["portfolio"] if book else None,

@@ -924,8 +924,12 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "verify"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "verify"}
     assert len(f["signals"]) == 24 and {x["side"] for x in f["signals"]} == {"bottom", "top"} and f["verify"]["signals"] == 24
+    page = anon.get("/barometer")
+    assert page.status_code == 200 and "Market barometer" in page.text and "/api/barometer/feed" in page.text
+    assert not any(t in page.text for t in ("/api/state", "Positions", "edit-pass")) and anon.get("/").status_code in (302, 303, 307, 401)
+    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed"}
     sm = f["summary"][0]
     assert sm["reading"] == b["bull"] and sm["side"] == b["side"] and sm["stance"] == b["stance"]["name"] and sm["signs"] == 12
     assert sm["met"] + sm["partly"] + sm["notYet"] + sm["unmeasured"] == 12 and f["verify"]["weights"] == sm["coverage"]

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Market barometer</title>
+<meta name="robots" content="noindex,nofollow">
+<meta name="description" content="Signs of a market low and of a market high, scored at each close.">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:#eef1f4;--surface:#fff;--ink:#101922;--muted:#566575;--line:#d9e0e7;--up:#0c7a4b;--dn:#c0342c;--warn:#8a5a00;
+  --sans:"Archivo","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
+@media (prefers-color-scheme:dark){:root{--bg:#0c1117;--surface:#141b23;--ink:#e7edf3;--muted:#8a9aab;--line:#25313d;--up:#3fbf87;--dn:#ef7168;--warn:#e0a93b}}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans)}
+main{max-width:860px;margin:0 auto;padding:20px 14px 40px;display:flex;flex-direction:column;gap:14px}
+h1{font-size:26px;font-stretch:88%;font-weight:750;margin:0;letter-spacing:-.01em} h2{font-size:12.5px;letter-spacing:.09em;text-transform:uppercase;margin:0 0 10px;font-weight:700}
+.sub,.note{color:var(--muted);font-size:13px;margin:4px 0 0} .card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-width:0}
+.top{display:flex;flex-wrap:wrap;gap:8px 28px;align-items:center} .g{flex:1 1 240px;max-width:340px} .g svg{width:100%;height:auto;display:block} .g text{font:11px var(--mono);fill:var(--muted)}
+.n{flex:1 1 240px} .v{font:600 56px/1 var(--mono)} .v small{font-size:18px;color:var(--muted);font-weight:400}
+.chip{display:inline-block;border:1px solid currentColor;border-radius:6px;padding:2px 9px;font-weight:700;font-size:13px} .t0{color:var(--dn)} .t1{color:var(--warn)} .t2{color:var(--up)}
+.n p{margin:8px 0 0} .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px} .k div div:first-child{color:var(--muted);font-size:12px} .k .b{font:600 22px var(--mono)} .k .s{color:var(--muted);font-size:12px}
+.scroll{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:14px} th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+thead th{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em} tr.grp th{background:transparent;color:var(--muted);font-size:12px;padding-top:14px}
+td span{display:block;color:var(--muted);font-size:12px;margin-top:2px} td.num,th.num{text-align:right;font-family:var(--mono)} .met{color:var(--up);font-weight:700} .part{color:var(--warn);font-weight:700} .no{color:var(--dn)} .na{color:var(--muted)}
+details summary{cursor:pointer;font-weight:600} .up{color:var(--up)} .dn{color:var(--dn)}
+@media (max-width:560px){.w{display:none} .v{font-size:46px}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Market barometer</h1>
+    <p class="sub">Twelve signs of a market low and twelve of a market high, scored at each close on a scale from 0 (bearish) to 100 (bullish). A hypothetical exercise, not investment advice.</p>
+  </header>
+  <p class="card" id="status" role="status">Loading the latest reading…</p>
+  <section class="card" id="reading" hidden>
+    <div class="top"><div class="g" id="gauge"></div>
+      <div class="n"><div class="v"><span id="val"></span><small> / 100</small></div><span class="chip" id="zone"></span>
+        <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="asof"></p></div></div>
+  </section>
+  <section class="card" id="book" hidden>
+    <h2>Hypothetical $1,000 paper portfolios</h2>
+    <div class="k" id="kpis"></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Close</th><th>Stance set</th><th class="num">Reading</th><th class="num">S&amp;P 500 portfolio</th><th class="num">Nasdaq-100 portfolio</th></tr></thead><tbody id="bookRows"></tbody></table></div>
+    <p class="note">The stance follows the reading: Aggressive short under 20 (100% short), Conservative short 20 to 34 (50% short), Neutral 35 to 49 (cash), Conservative long 50 to 64 (50% long), Aggressive long at 65 or more (100% long). Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, dividends or interest are counted.</p>
+  </section>
+  <section class="card" id="social" hidden>
+    <h2>Social sentiment index (X)</h2>
+    <div class="k" id="socK"></div>
+    <p class="note">Our own index: about 300 posts about the market are sampled from X each session and classed bullish, bearish or neither by a language model. −100 is all bearish, +100 all bullish. It is a contrarian reading and is not part of the barometer's score yet, because it needs a history before "extreme" can be defined.</p>
+  </section>
+  <section class="card" id="signs" hidden>
+    <h2 id="signsH">The signs being read now</h2>
+    <div class="scroll"><table><thead><tr><th>Sign</th><th>Reading</th><th>Status</th><th class="num w">Weight</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+  <details class="card" id="other" hidden>
+    <summary id="otherH">The other side, for reference</summary>
+    <p class="note">Measured too, but not part of the reading now. The bottom signs are read during a selloff (the S&amp;P 500 at least 5% below its one-year high) and the top signs the rest of the time, when the reading is 100 minus the top score.</p>
+    <div class="scroll"><table><thead><tr><th>Sign</th><th>Reading</th><th>Status</th><th class="num w">Weight</th></tr></thead><tbody id="rowsOther"></tbody></table></div>
+  </details>
+  <p class="note">Each sign counts in full when met, half when partly met and nothing when not yet met; the counts are weighted, and a sign with no reading is left out. Readings are end of day. A turn in the reading has usually come a few percent after the actual high or low, not at it.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id), el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e};
+const usd=v=>'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}), pct=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+'%';
+const day=d=>new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+function gauge(v,zones){
+  const W=300,R=114,cx=150,cy=144,pt=(x,r)=>{const a=Math.PI*(1-x/100);return[cx+r*Math.cos(a),cy-r*Math.sin(a)]},edges=[0,35,65,100],cols=['var(--dn)','var(--warn)','var(--up)'];
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');svg.setAttribute('viewBox',`0 0 ${W} 164`);svg.setAttribute('role','img');
+  svg.setAttribute('aria-label',`Reading ${v} out of 100`);
+  const add=(tag,at)=>{const e=document.createElementNS(ns,tag);for(const k in at)e.setAttribute(k,at[k]);svg.append(e);return e};
+  zones.forEach((z,i)=>{const a=pt(edges[i]+(i?.8:0),R),b=pt(edges[i+1]-(i<2?.8:0),R);
+    add('path',{d:`M${a[0]} ${a[1]} A${R} ${R} 0 0 1 ${b[0]} ${b[1]}`,fill:'none','stroke-width':18,style:`stroke:${cols[i]}`}).append(Object.assign(document.createElementNS(ns,'title'),{textContent:`${z}: ${edges[i]} to ${i<2?edges[i+1]-1:100}`}))});
+  edges.forEach(x=>{const p=pt(x,R+22);add('text',{x:p[0],y:p[1],'text-anchor':'middle','dominant-baseline':'middle'}).textContent=x});
+  const n=pt(v,R-18);add('line',{x1:cx,y1:cy,x2:n[0],y2:n[1],'stroke-width':4,'stroke-linecap':'round',style:'stroke:var(--ink)'});add('circle',{cx,cy,r:7,style:'fill:var(--ink)'});
+  return svg;
+}
+function signRows(tbody,rows){
+  const cls={'Met':'met','Partly':'part','Not yet':'no'};let g=null;tbody.replaceChildren();
+  for(const r of rows){
+    if(r.group!==g){g=r.group;const tr=el('tr','grp'),th=el('th',null,g);th.colSpan=4;tr.append(th);tbody.append(tr)}
+    const tr=el('tr'),a=el('td',null,r.sign),b=el('td',null,r.reading);a.append(el('span',null,r.rule));if(r.detail)b.append(el('span',null,r.detail));
+    tr.append(a,b,el('td',cls[r.status]||'na',r.status),el('td','num w',r.weight));tbody.append(tr)}
+}
+function kpi(box,label,big,small,tone){const d=el('div');d.append(el('div',null,label),el('div','b'+(tone>0?' up':tone<0?' dn':''),big),el('div','s',small));box.append(d)}
+async function load(){
+  let f;
+  try{const r=await fetch('/api/barometer/feed',{cache:'no-store'});if(!r.ok)throw 0;f=await r.json()}
+  catch(e){$('status').textContent='The reading could not be loaded. Try again in a minute.';return}
+  const m=(f.summary||[])[0];
+  if(!m||m.reading==null){$('status').textContent='The barometer is still loading its data. Check back shortly.';return}
+  $('status').hidden=true;
+  const zones=[m.zoneLow,m.zoneMid,m.zoneHigh],zi=zones.indexOf(m.zone);
+  $('gauge').replaceChildren(gauge(m.reading,zones));$('val').textContent=m.reading;$('zone').textContent=m.zone;$('zone').className='chip t'+zi;
+  $('regime').textContent=m.regime||'';
+  $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% ${m.exposure>0?'long':'short'})`:' (in cash)');
+  $('asof').textContent=`Close of ${day(m.asOf)}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
+  $('reading').hidden=false;
+  const top=m.side==='top';
+  $('signsH').textContent=top?'Top signs: read now':'Bottom signs: read now';
+  $('otherH').textContent=(top?`Bottom signs (score ${m.bottomScore??'—'} of 100)`:`Top signs (score ${m.topScore??'—'} of 100)`)+', for reference';
+  signRows($('rows'),f.signals.filter(r=>r.side===m.side));signRows($('rowsOther'),f.signals.filter(r=>r.side!==m.side));
+  $('signs').hidden=$('other').hidden=false;
+  const bk=f.book||[];
+  if(bk.length){
+    const a=bk[0],z=bk[bk.length-1],K=$('kpis');K.replaceChildren();
+    const ret=(x,y)=>(x/y-1)*100;
+    kpi(K,'S&P 500 portfolio',usd(z.portfolio),`${pct(ret(z.portfolio,a.portfolio))} vs buy and hold ${pct(ret(z.buyAndHold,a.buyAndHold))}`,ret(z.portfolio,a.portfolio));
+    kpi(K,'Nasdaq-100 portfolio',usd(z.ndxPortfolio),`${pct(ret(z.ndxPortfolio,a.ndxPortfolio))} vs buy and hold ${pct(ret(z.ndxBuyAndHold,a.ndxBuyAndHold))}`,ret(z.ndxPortfolio,a.ndxPortfolio));
+    kpi(K,'Tracked since',day(a.date),`${bk.length} close${bk.length>1?'s':''}; each started with $1,000`);
+    const tb=$('bookRows');tb.replaceChildren();
+    for(const r of bk.slice(-15).reverse()){const tr=el('tr');tr.append(el('td',null,day(r.date)),el('td',null,r.stance),el('td','num',r.reading),el('td','num',usd(r.portfolio)),el('td','num',usd(r.ndxPortfolio)));tb.append(tr)}
+    $('book').hidden=false;
+  }
+  const s=f.social;
+  if(s&&s.latest){
+    const K=$('socK'),sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v),L=s.latest;K.replaceChildren();
+    kpi(K,'Latest session',sg(L.index),`${day(L.d)}: ${L.bull} bullish, ${L.bear} bearish, ${L.neither} neither`);
+    kpi(K,'5-session average',sg(s.avg5),'Smooths single-day noise');
+    kpi(K,'Sessions collected',`${s.sessions} of ${s.needed}`,'needed before it is scored');
+    $('social').hidden=false;
+  }
+}
+load();
+</script>
+</body>
+</html>
