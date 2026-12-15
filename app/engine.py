@@ -443,22 +443,22 @@ class Engine:
     def barometer_tick(self) -> dict:
         """Recompute, keep one reading per session, and alert when the zone changes."""
         b = self.barometer_now()
-        if b["score"] is None or not b["asOf"]:
+        if b["bull"] is None or not b["asOf"]:
             return b
         hist = (self.store.get("baro:hist") or {}).get("items") or []
         prev = next((h for h in reversed(hist) if h["d"] < b["asOf"]), None)
         same = hist[-1] if hist and hist[-1]["d"] == b["asOf"] else None
         st = b["stance"]
-        entry = {"d": b["asOf"], "score": b["score"], "zone": b["zone"], "cov": b["coverage"],
+        entry = {"d": b["asOf"], "score": b["bull"], "zone": b["bullZone"], "cov": b["bullCoverage"], "side": b["side"],
                  "stance": st["name"], "exp": st["exposure"]}
         if same != entry:
             hist = [h for h in hist if h["d"] != b["asOf"]] + [entry]
             self.store.put("baro:hist", {"items": sorted(hist, key=lambda h: h["d"])[-400:]})
         # One alert when the hypothetical stance changes from the previous session's.
-        if prev and prev.get("stance") and prev["stance"] != st["name"] and b["coverage"] >= barometer.MIN_COVERAGE:
+        if prev and prev.get("stance") and prev["stance"] != st["name"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
             self._fire({"id": f'baro-{b["asOf"]}-{st["name"]}', "kind": "barometer", "ticker": "MARKET",
-                        "day": b["asOf"], "zone": b["zone"], "stance": st["name"], "was": prev["stance"],
-                        "score": b["score"], "at": time.time()})
+                        "day": b["asOf"], "zone": b["bullZone"], "stance": st["name"], "was": prev["stance"],
+                        "score": b["bull"], "at": time.time()})
         return b
 
     def barometer(self) -> dict:
@@ -468,8 +468,12 @@ class Engine:
         members = self.members(BREADTH_ETF)
         loaded = sum(1 for s in members if self.store.get(f"bd:{s}"))
         series = {k: br.get(k) for k in ("dates", "above50", "lows", "upvol")} if br else None
-        return {**b, "zones": [{"from": f, "name": n} for f, n in reversed(barometer.ZONES)],
+        zones = [{"from": f, "name": n} for f, n in reversed(barometer.ZONES)]
+        # On the 0-100 bullish scale the top side runs the other way: no top signs is the bullish end.
+        top_gauge = [{"from": f, "name": n} for (f, _), (_, n) in zip(reversed(barometer.ZONES), barometer.TOP_ZONES)]
+        return {**b, "zones": zones, "gaugeZones": zones if b["side"] == "bottom" else top_gauge,
                 "groups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.GROUPS],
+                "topGroups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.TOP_GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": (self.store.get("baro:hist") or {}).get("items") or [],
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
@@ -481,6 +485,40 @@ class Engine:
                 "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
                             "loaded": loaded, "series": series},
                 "feeds": {k: self.feed_status()[k] for k in ("fs", "bd", "idx", "etf")}}
+
+    def barometer_feed(self) -> dict:
+        """The barometer as three small tables, for the read-only public feed: a
+        one-row summary, every sign of both sides, and the paper portfolios by close.
+        Market data and the two hand-entered survey readings only; nothing about the book."""
+        b = self.barometer()
+        active = b if b["side"] == "bottom" else b["top"]
+        sigs = active["signals"]
+        status = {1: "Met", 0.5: "Partly", 0: "Not yet", None: "Not measured"}
+        groups = {"bottom": {g["key"]: f'{g["name"]}: {g["note"].lower()}' for g in b["groups"]},
+                  "top": {g["key"]: f'{g["name"]}: {g["note"].lower()}' for g in b["topGroups"]}}
+        rows = [{"key": x["key"], "side": side, "group": groups[side][x["group"]], "sign": x["name"], "weight": x["weight"],
+                 "rule": x["rule"], "reading": x["reading"], "detail": x["detail"], "score": x["score"], "status": status[x["score"]]}
+                for side, part in (("bottom", b), ("top", b["top"])) for x in part["signals"]]
+        summary = {"asOf": b["asOf"], "side": b["side"], "regime": b["regime"], "reading": b["bull"], "zone": b["bullZone"],
+                   "coverage": b["bullCoverage"], "signs": len(sigs),
+                   "met": sum(1 for x in sigs if x["score"] == 1), "partly": sum(1 for x in sigs if x["score"] == 0.5),
+                   "notYet": sum(1 for x in sigs if x["score"] == 0), "unmeasured": sum(1 for x in sigs if x["score"] is None),
+                   "stance": b["stance"]["name"], "exposure": b["stance"]["exposure"],
+                   "bottomScore": b["score"], "topScore": b["top"]["score"], "drawdown": b["index"]["drawdown"],
+                   "zoneLow": b["gaugeZones"][0]["name"], "zoneMid": b["gaugeZones"][1]["name"], "zoneHigh": b["gaugeZones"][2]["name"]}
+        by = {}
+        for k in b["books"]:
+            p = "" if k["code"] == "SPX" else "ndx"
+            for r in k["rows"]:
+                row = by.setdefault(r["d"], {"date": r["d"], "reading": r["score"], "stance": r["stance"], "exposure": r["exp"]})
+                row.update({"spx": r["spx"], "dayChange": r["chg"], "portfolio": r["value"], "buyAndHold": r["bench"]} if not p else
+                           {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
+        book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
+        return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
+                "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
+                           "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
+                           "spxPortfolio": book[-1]["portfolio"] if book else None,
+                           "ndxPortfolio": book[-1]["ndxPortfolio"] if book else None}}
 
     # ---- extended-hours indexes --------------------------------------------
     # Refresh cadence per index in extended hours, seconds. The key allows about 75

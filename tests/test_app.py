@@ -839,12 +839,30 @@ def test_barometer_scoring():
     assert by["ust2"]["score"] == 1 and by["credit"]["score"] == 1 and by["leaders"]["score"] == 0.5 and by["estimates"]["score"] == 1
     assert by["thrust"]["score"] == 1 and by["washout"]["score"] == 0 and r["coverage"] == 93
     assert [b.zone(x) for x in (0, 34, 35, 64, 65, 100)] == ["Too early"] * 2 + ["Forming"] * 2 + ["Confirmed"] * 2
-    # the hypothetical stance: by reading, only in a selloff, and only with enough of the weights measured
-    names = [b.stance(x, 100, -10.0)["name"] for x in (0, 19, 20, 34, 35, 49, 50, 64, 65, 100)]
+    # the hypothetical stance: by the 0 (bearish) to 100 (bullish) reading, once enough of the weights are measured
+    names = [b.stance(x, 100)["name"] for x in (0, 19, 20, 34, 35, 49, 50, 64, 65, 100)]
     assert names == ["Aggressive short"] * 2 + ["Conservative short"] * 2 + ["Neutral"] * 2 + ["Conservative long"] * 2 + ["Aggressive long"] * 2
-    assert b.stance(10, 100, -3.0) == {"name": "Neutral", "exposure": 0.0, "why": "No selloff under way: the index is within 5% of its one-year high."}
-    assert b.stance(80, 59, -10.0)["name"] == "No stance" and b.stance(None, 0, None)["exposure"] == 0.0 and b.stance(80, 60, -5.0)["exposure"] == 1.0
-    assert r["stance"]["name"] == "No stance" or r["index"]["drawdown"] is not None
+    assert b.stance(80, 59)["name"] == "No stance" and b.stance(None, 0)["exposure"] == 0.0 and b.stance(80, 60)["exposure"] == 1.0
+    # which side speaks: this index sits 9% under its high, a selloff, so the bottom score is the reading
+    assert r["index"]["drawdown"] < -5 and r["side"] == "bottom" and r["bull"] == r["score"] and r["bullZone"] == r["zone"]
+    assert "Selloff" in r["regime"] and r["stance"] == b.stance(r["score"], r["coverage"]) and len(r["top"]["signals"]) == 12
+    # the top side: a calm market at its high, then the same market with every sign of a top in place
+    up = {d: 7000 + 5 * i for i, d in enumerate(days)}
+    calm = b.score(up, {d: 17.0 for d in days}, flat, flat, {"above50": [80.0] * 60, "lows": [0.2] * 60, "upvol": [55.0] * 60},
+                   {"Banks": [10.0] * 20 + [11.0], "Semiconductors": [10.0] * 20 + [11.0]},
+                   {"aaiiBulls": {"value": 35.0, "date": days[-1]}, "putCall": {"value": 0.95, "date": days[-1]}}, 70.0, days[-1])
+    assert calm["side"] == "top" and calm["index"]["drawdown"] == 0 and calm["top"]["score"] == 0 and calm["top"]["coverage"] == 100
+    assert calm["bull"] == 100 and calm["bullZone"] == "No top signs" and calm["stance"]["name"] == "Aggressive long" and "Near the highs" in calm["regime"]
+    rolling = {d: 7400 - (2 * (i - (n - 12)) if i > n - 12 else 0) for i, d in enumerate(days)}          # 0.3% off the high, under a falling average
+    rising = lambda lo, hi: {d: lo + (hi - lo if i > n - 4 else 0) for i, d in enumerate(days)}
+    toppy = b.score(rolling, {d: 12.0 if i < n - 3 else 16.0 for i, d in enumerate(days)}, rising(4.2, 4.6), rising(3.0, 3.4),
+                    {"above50": [50.0] * 60, "lows": [4.0] * 60, "upvol": [55.0] * 59 + [8.0]},
+                    {"Banks": [10.0] * 20 + [9.0], "Semiconductors": [10.0] * 20 + [9.0]},
+                    {"aaiiBulls": {"value": 55.0, "date": days[-1]}, "putCall": {"value": 0.65, "date": days[-1]}}, 40.0, days[-1])
+    tby = {x["key"]: x["score"] for x in toppy["top"]["signals"]}
+    assert toppy["side"] == "top" and tby == {k: 1 for k, *_ in b.TOP_SIGNALS}, tby
+    assert toppy["top"]["score"] == 100 and toppy["top"]["zone"] == "Top confirmed" and toppy["bull"] == 0 and toppy["stance"]["name"] == "Aggressive short"
+    assert sum(w for *_, w in b.TOP_SIGNALS) == 100 and set(b.TOP_RULES) == {k for k, *_ in b.TOP_SIGNALS}
     # the paper portfolio: yesterday's exposure times today's index move, against buy and hold
     px = {"d1": 100.0, "d2": 110.0, "d3": 99.0, "d4": 99.0, "d5": 108.9}
     hist = [{"d": "d1", "stance": "Aggressive long", "exp": 1.0, "score": 70}, {"d": "d2", "stance": "Conservative short", "exp": -0.5, "score": 25},
@@ -867,7 +885,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     client.post("/login", data={"password": "view-pass"})
     first = client.get("/api/barometer").json()
     assert first["score"] is None and first["breadth"]["members"] == 0 and len(first["signals"]) == 12
-    assert [z["name"] for z in first["zones"]] == ["Too early", "Forming", "Confirmed"] and set(first["manual"]) == {"aaii", "putCall"}
+    assert [z["name"] for z in first["zones"]] == ["Too early", "Forming", "Confirmed"] and set(first["manual"]) == {"aaii", "aaiiBulls", "putCall"}
 
     fake.members = [f"B{i:02d}" for i in range(60)]
     days = [r[0] for r in fake._rows("SPY")]
@@ -891,13 +909,30 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert len(b["breadth"]["series"]["above50"]) == 60 and b["breadth"]["series"]["dates"][-1] == days[-1]
     assert b["score"] is not None and b["coverage"] == 80 and by["vixSpike"]["score"] == 1 and by["washout"]["score"] is not None
     assert by["aaii"]["reading"] == "Not entered" and by["estimates"]["score"] is None and by["leaders"]["score"] is not None
-    assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["score"], "zone": b["zone"], "cov": 80,
-                                                       "stance": b["stance"]["name"], "exp": b["stance"]["exposure"]}]
+    assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["bull"], "zone": b["bullZone"], "cov": b["bullCoverage"],
+                                                       "side": b["side"], "stance": b["stance"]["name"], "exp": b["stance"]["exposure"]}]
+    assert b["side"] in ("bottom", "top") and b["bull"] == (b["score"] if b["side"] == "bottom" else 100 - b["top"]["score"])
+    assert b["top"]["coverage"] == 80 and len(b["top"]["signals"]) == 12 and [z["from"] for z in b["gaugeZones"]] == [0, 35, 65]
     assert b["stance"]["name"] in [x["name"] for x in b["stances"]] and [x["exposure"] for x in b["stances"]] == [-1.0, -0.5, 0.0, 0.5, 1.0]
     assert b["book"]["since"] == days[-1] and b["book"]["value"] == 1000.0 and b["book"]["sessions"] == 0 and len(b["book"]["rows"]) == 1
     assert b["stanceRules"] == {"correction": 5.0, "minCoverage": 60}
     assert [(k["code"], k["name"], k["value"], k["since"]) for k in b["books"]] == [("SPX", "S&P 500", 1000.0, days[-1]), ("NDX", "Nasdaq-100", 1000.0, days[-1])]
     assert client.get("/healthz").json()["feeds"]["bd"] == "ok" and client.get("/healthz").json()["feeds"]["fs"] == "ok"
+
+    # the public feed: no sign-in, three small tables, nothing about the real book
+    anon = TestClient(client.app, follow_redirects=False)
+    assert anon.get("/api/barometer").status_code == 401
+    feed = anon.get("/api/barometer/feed")
+    f = feed.json()
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "verify"}
+    assert len(f["signals"]) == 24 and {x["side"] for x in f["signals"]} == {"bottom", "top"} and f["verify"]["signals"] == 24
+    sm = f["summary"][0]
+    assert sm["reading"] == b["bull"] and sm["side"] == b["side"] and sm["stance"] == b["stance"]["name"] and sm["signs"] == 12
+    assert sm["met"] + sm["partly"] + sm["notYet"] + sm["unmeasured"] == 12 and f["verify"]["weights"] == sm["coverage"]
+    assert f["book"] == [{"date": days[-1], "reading": b["bull"], "stance": b["stance"]["name"], "exposure": b["stance"]["exposure"],
+                          "spx": f["book"][0]["spx"], "dayChange": None, "portfolio": 1000.0, "buyAndHold": 1000.0,
+                          "ndx": f["book"][0]["ndx"], "ndxChange": None, "ndxPortfolio": 1000.0, "ndxBuyAndHold": 1000.0}]
+    assert not any(t in feed.text for t in ("GOOG", "lots", "qty", "edit-pass")) and f["book"][0]["ndx"] > 3 * f["book"][0]["spx"]
 
     # hand-entered readings: edit access only, validated, clearable
     put = lambda body: client.put("/api/barometer/manual", json=body)
@@ -909,6 +944,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert by["aaii"]["score"] == 1 and by["putCall"]["score"] == 1 and b2["coverage"] == 94 and b2["score"] > b["score"]
     assert b2["manual"]["aaii"]["value"] == 51 and b2["manual"]["aaii"]["date"] and len(b2["history"]) == 1
     assert put({"aaii": ""}).json()["coverage"] == 87
+    assert put({"aaiiBulls": 48}).json()["top"]["coverage"] == 94       # bulls and put/call now count on the top side
 
     # one alert when the hypothetical stance changes from the previous session's
     sent = []

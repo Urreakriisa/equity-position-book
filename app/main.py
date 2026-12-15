@@ -261,6 +261,12 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         need(request)
         return await asyncio.to_thread(engine.barometer)
 
+    # Public and read-only, like /healthz: market signs and the paper portfolios, nothing about
+    # the real book. It lets the barometer be mirrored elsewhere without the password.
+    @app.get("/api/barometer/feed")
+    async def api_barometer_feed():
+        return await asyncio.to_thread(engine.barometer_feed)
+
     @app.put("/api/barometer/manual")
     async def put_barometer_manual(request: Request):
         """The two readings with no data feed, typed in by hand: an empty value clears one."""

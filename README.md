@@ -80,17 +80,25 @@ Alpha Vantage endpoint is missing from the plan.
 
 ## Market barometer (the Barometer tab)
 
-The barometer measures the bottom side only for now; signs of a market top are
-not built yet.
+The barometer is two-sided and gives one reading from 0 (bearish) to 100
+(bullish) at each close.
 
-Twelve signs that a market selloff is ending, each scored at the close as met
-(1), partly (0.5) or not yet (0), weighted and combined into one reading from
-0 to 100: under 35 is "Too early", 35 to 64 "Forming", 65 or more "Confirmed".
+- **During a selloff** (the S&P 500 at least 5% below its one-year high) it reads
+  the *bottom signs*: twelve signs that the selloff is ending, each scored met
+  (1), partly (0.5) or not yet (0) and weighted. The reading is that score:
+  under 35 "Too early", 35 to 64 "Forming", 65 or more "Confirmed".
+- **Otherwise** it reads the *top signs*, the mirror image (low volatility,
+  bullish surveys, narrowing breadth near the high, rising yields, widening
+  credit, a 90% down-volume day, a broken trend, weak leaders, falling
+  estimates). The reading is 100 minus the top score: 65 or more "No top
+  signs", 35 to 64 "Top forming", under 35 "Top confirmed".
+
+The side not being read is shown underneath for reference. The bottom signs:
 
 | Group | Sign | Source |
 | --- | --- | --- |
 | Capitulation | Volatility spike; volatility divergence at a retest | VIX from FRED (`VIXCLS`), S&P 500 from FRED |
-| Capitulation | AAII bearish %, total put/call ratio | Typed in on the tab (no data feed); they count for 10 and 6 days |
+| Capitulation | AAII bearish % (and bullish %, for the top side), total put/call ratio | Typed in on the tab (no data feed); they count for 10 and 6 days |
 | Internals | Breadth washout; new-lows divergence | Counted over the S&P 500's members |
 | Rates and credit | Two-year Treasury yield; high-yield spread | FRED (`DGS2`, `BAMLH0A0HYM2`) |
 | Confirmation | 90% up-volume day | Counted over the S&P 500's members, by dollar volume |
@@ -112,14 +120,18 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
 - **Hypothetical stance and paper portfolio:** each reading maps to one of five
   stances in the S&P 500: Aggressive short under 20 (100% short), Conservative
   short 20-34 (50% short), Neutral 35-49 (cash), Conservative long 50-64 (50%
-  long), Aggressive long 65 or more (100% long). A stance is taken only during
-  a selloff (the index at least 5% below its one-year high; otherwise Neutral)
-  and only once 60% of the weights are measured. Two $1,000 paper portfolios, one in the S&P 500 and one in the
+  long), Aggressive long 65 or more (100% long). A stance is taken only once
+  60% of the active side's weights are measured. Two $1,000 paper portfolios, one in the S&P 500 and one in the
   Nasdaq-100, each earn their index's move each session times the exposure set
   at the previous close, and are shown against $1,000 held in that index, with the share of sessions in
   which a position paid. No costs, dividends or interest are counted. It is a
   test of the barometer, not advice. The push alert fires when the stance changes.
 - `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).
+- **Public feed:** `GET /api/barometer/feed` needs no sign-in and returns the
+  reading, every sign of both sides and the paper portfolios as three small
+  tables, with check totals. It carries market data and the typed-in survey
+  readings only, never positions. It exists so the barometer can be mirrored
+  on another page.
 
 ## After-hours indexes (`/indexes`): switched off
 

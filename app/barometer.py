@@ -1,4 +1,4 @@
-"""Market barometer. Today it scores the bottom side only: twelve signs that a market selloff is ending,
+"""Market barometer, two-sided. The bottom side: twelve signs that a market selloff is ending,
 each scored 0 (not yet), 0.5 (partly) or 1 (met), combined into one 0-100 reading.
 
 The signs come in the order they tend to appear:
@@ -61,23 +61,56 @@ RULES = {
     "estimates": "55% of companies with a rising current-year estimate; 45% counts half.",
 }
 MANUAL = {"aaii": {"label": "AAII bearish %", "min": 0, "max": 100, "maxAgeDays": 10},
+          "aaiiBulls": {"label": "AAII bullish %", "min": 0, "max": 100, "maxAgeDays": 10},
           "putCall": {"label": "Total put/call ratio", "min": 0.2, "max": 3, "maxAgeDays": 6}}
+
+# ---- the top side: signs that a rally is ending, used while the index is near its high ----
+TOP_ZONES = ((65, "Top confirmed"), (35, "Top forming"), (0, "No top signs"))
+TOP_GROUPS = (("complacency", "Complacency", "Buyers are exhausted"),
+              ("internals", "Internals", "Fewer stocks are rising"),
+              ("rates", "Rates and credit", "The pressure builds"),
+              ("confirmation", "Confirmation", "Sellers take over"))
+TOP_SIGNALS = (
+    ("lowVol", "complacency", "Low volatility", 8),
+    ("volTurn", "complacency", "Volatility turning up at the highs", 8),
+    ("bulls", "complacency", "Investor survey (AAII bulls)", 7),
+    ("putCallLow", "complacency", "Put/call ratio", 7),
+    ("narrow", "internals", "Narrow breadth at the highs", 11),
+    ("lowsRise", "internals", "New lows at the highs", 9),
+    ("ust2Up", "rates", "Two-year Treasury yield", 10),
+    ("creditWide", "rates", "High-yield credit spread", 8),
+    ("downDay", "confirmation", "90% down-volume day", 11),
+    ("trendDown", "confirmation", "Index trend (technical)", 8),
+    ("leadersDown", "confirmation", "Banks and semiconductors", 7),
+    ("estCuts", "confirmation", "Earnings estimates", 6),
+)
+TOP_RULES = {
+    "lowVol": "VIX under 13 in the last 10 sessions; under 15 counts half.",
+    "volTurn": "Index within 2% of its one-year high while the VIX is 10% above its 20-day average; above the average alone counts half.",
+    "bulls": "Bulls at 50% or more; 45% counts half.",
+    "putCallLow": "0.70 or lower; 0.80 counts half.",
+    "narrow": "Index within 2% of its high with under 55% of S&P 500 stocks above their 50-day average; under 65% counts half.",
+    "lowsRise": "Index within 2% of its high with 3% of stocks at new one-year lows; 1.5% counts half.",
+    "ust2Up": "Above its 20-day average and 0.25 points over its 60-session low; above the average alone counts half.",
+    "creditWide": "Above its 10-day average and 0.20 points over its 60-session low; widening at all counts half.",
+    "downDay": "A session in the last 10 with 90% of volume in falling stocks; 80% counts half.",
+    "trendDown": "S&P 500 below its 20-day average with that average lower than five sessions ago; below the average alone counts half.",
+    "leadersDown": "Bank and semiconductor ETFs both below their 20-day average; one counts half.",
+    "estCuts": "45% or fewer companies with a rising current-year estimate; 55% counts half.",
+}
+NEAR_HIGH = 2.0            # "at the highs": the index within this many % of its one-year high
 
 
 def zone(score: float) -> str:
     return next(name for floor, name in ZONES if score >= floor)
 
 
-def stance(score: float | None, coverage: float, drawdown: float | None) -> dict:
-    """The hypothetical stance for a reading. Outside a selloff the barometer has
-    nothing to say (its signs fade as the market recovers), so the stance is neutral."""
-    if score is None or coverage < MIN_COVERAGE:
+def stance(bull: float | None, coverage: float) -> dict:
+    """The hypothetical stance for a reading on the 0 (bearish) to 100 (bullish) scale."""
+    if bull is None or coverage < MIN_COVERAGE:
         return {"name": "No stance", "exposure": 0.0, "why": f"Fewer than {MIN_COVERAGE}% of the weights are measured."}
-    if drawdown is None or drawdown > -CORRECTION:
-        return {"name": "Neutral", "exposure": 0.0,
-                "why": f"No selloff under way: the index is within {CORRECTION:g}% of its one-year high."}
-    name, exp = next((n, e) for floor, n, e in STANCES if score >= floor)
-    return {"name": name, "exposure": exp, "why": f"Reading of {score:g} during a selloff."}
+    name, exp = next((n, e) for floor, n, e in STANCES if bull >= floor)
+    return {"name": name, "exposure": exp, "why": f"Reading of {bull:g}."}
 
 
 def book(history: list[dict], spx: dict[str, float] | None, start: float = BOOK_START) -> dict:
@@ -290,20 +323,105 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
         sig["estimates"] = _sig("estimates", 1 if est_up >= 55 else 0.5 if est_up >= 45 else 0,
                                 f"{est_up:.0f}% of companies revised up", "Current-year EPS estimate, last 30 days")
 
+    value, weight, rows = _total(sig, SIGNALS, RULES)
+    top = score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today, drawdown)
+    # Which side speaks: the bottom signs during a selloff, the top signs otherwise.
+    selloff = drawdown is not None and drawdown <= -CORRECTION
+    side = "bottom" if selloff else "top"
+    if side == "bottom":
+        bull, cov, zone_now = value, weight, zone(value) if value is not None else None
+    else:
+        bull = 100 - top["score"] if top["score"] is not None else None
+        cov, zone_now = top["coverage"], top["zone"]
+    regime = (None if drawdown is None else
+              f"Selloff: the S&P 500 is {abs(drawdown):.1f}% below its one-year high, so the bottom signs are read." if selloff else
+              f"Near the highs: the S&P 500 is {abs(drawdown):.1f}% below its one-year high, so the top signs are read.")
+    return {"score": value, "zone": zone(value) if value is not None else None, "coverage": weight,
+            "signals": rows, "asOf": max(spx) if spx else None,
+            "top": top, "side": side, "regime": regime, "bull": bull, "bullZone": zone_now, "bullCoverage": cov,
+            "stance": stance(bull, cov),
+            "index": {"last": s[-1] if s else None, "low": min(s) if s else None,
+                      "abovePct": round(dist * 100, 2) if dist is not None else None,
+                      "high": max(year) if year else None, "drawdown": drawdown}}
+
+
+def _total(sig: dict, signals: tuple, rules: dict) -> tuple:
     rows, total, weight = [], 0.0, 0
-    for key, group, name, w in SIGNALS:
-        r = {**sig[key], "group": group, "name": name, "weight": w, "rule": RULES[key]}
+    for key, group, name, w in signals:
+        r = {**sig[key], "group": group, "name": name, "weight": w, "rule": rules[key]}
         rows.append(r)
         if r["score"] is not None:
             total += w * r["score"]
             weight += w
-    value = round(100 * total / weight) if weight else None
-    return {"score": value, "zone": zone(value) if value is not None else None, "coverage": weight,
-            "signals": rows, "asOf": max(spx) if spx else None,
-            "stance": stance(value, weight, drawdown),
-            "index": {"last": s[-1] if s else None, "low": min(s) if s else None,
-                      "abovePct": round(dist * 100, 2) if dist is not None else None,
-                      "high": max(year) if year else None, "drawdown": drawdown}}
+    return (round(100 * total / weight) if weight else None), weight, rows
+
+
+def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawdown: float | None) -> dict:
+    """The mirror image: twelve signs that a rally is ending. 0 = none, 100 = all."""
+    near = drawdown is not None and drawdown >= -NEAR_HIGH
+    how_near = f"Index {abs(drawdown):.1f}% below its one-year high" if drawdown is not None else ""
+    sig = {}
+    v = _vals(vix, 60)
+    if len(v) >= 20:
+        low10, cur, avg = min(v[-10:]), v[-1], sum(v[-20:]) / 20
+        sig["lowVol"] = _sig("lowVol", 1 if low10 < 13 else 0.5 if low10 < 15 else 0, f"10-session low {low10:.1f}", f"Now {cur:.1f}")
+        sig["volTurn"] = (_na("volTurn", "Waiting for index data") if drawdown is None else
+                          _sig("volTurn", 1 if near and cur >= 1.1 * avg else 0.5 if near and cur > avg else 0,
+                               f"VIX {cur:.1f} vs {avg:.1f} average", how_near))
+    else:
+        sig["lowVol"], sig["volTurn"] = _na("lowVol", "Waiting for VIX data"), _na("volTurn", "Waiting for VIX data")
+    for key, mkey, test, fmt in (("bulls", "aaiiBulls", lambda x: 1 if x >= 50 else 0.5 if x >= 45 else 0, "{:.1f}% bulls"),
+                                 ("putCallLow", "putCall", lambda x: 1 if x <= 0.70 else 0.5 if x <= 0.80 else 0, "{:.2f}")):
+        m = (manual or {}).get(mkey) or {}
+        if m.get("value") is None or not m.get("date"):
+            sig[key] = _na(key, "Not entered")
+        elif _days(m["date"], today) > MANUAL[mkey]["maxAgeDays"]:
+            sig[key] = _na(key, f"Out of date ({m['date']})")
+        else:
+            sig[key] = _sig(key, test(m["value"]), fmt.format(m["value"]), f"Entered {m['date']}")
+    if br and drawdown is not None:
+        a50, lows, uv = _last(br["above50"]), _last(br["lows"]), [x for x in br["upvol"][-10:] if x is not None]
+        if a50 is not None:
+            sig["narrow"] = _sig("narrow", 1 if near and a50 < 55 else 0.5 if near and a50 < 65 else 0, f"{a50:.0f}% above 50-day", how_near)
+        if lows is not None:
+            sig["lowsRise"] = _sig("lowsRise", 1 if near and lows >= 3 else 0.5 if near and lows >= 1.5 else 0, f"{lows:.1f}% at new lows", how_near)
+        if uv:
+            worst = min(uv)
+            sig["downDay"] = _sig("downDay", 1 if worst <= 10 else 0.5 if worst <= 20 else 0,
+                                  f"Worst of 10 sessions {100 - worst:.0f}% down-volume", f"Latest {100 - uv[-1]:.0f}%")
+    for key in ("narrow", "lowsRise", "downDay"):
+        sig.setdefault(key, _na(key, "Building breadth data"))
+    for key, series, n, rise, band in (("ust2Up", ust2, 20, 0.25, 0.0), ("creditWide", hy, 10, 0.20, 0.03)):
+        x = _vals(series, 60)
+        if len(x) < 20:
+            sig[key] = _na(key, "Waiting for data")
+            continue
+        cur, avg, low = x[-1], sum(x[-n:]) / n, min(x)
+        sig[key] = _sig(key, 1 if cur > avg and cur >= low + rise else 0.5 if cur > avg + band else 0,
+                        f"{cur:.2f}%", f"{n}-day average {avg:.2f}%, 60-session low {low:.2f}%.")
+    t = _vals(spx, 25)
+    if len(t) >= 25:
+        ma, before = sum(t[-20:]) / 20, sum(t[-25:-5]) / 20
+        below, falling = t[-1] < ma, ma < before
+        sig["trendDown"] = _sig("trendDown", 1 if below and falling else 0.5 if below else 0,
+                                f"{'Below' if below else 'Above'} its 20-day average",
+                                f"Index {t[-1]:,.0f} vs {ma:,.0f}; the average is {'falling' if falling else 'rising'}.")
+    else:
+        sig["trendDown"] = _na("trendDown", "Waiting for index data")
+    got = {name: c for name, c in (leaders or {}).items() if len(c) >= 21}
+    if len(got) >= 2:
+        under = [name for name, c in got.items() if c[-1] < sum(c[-21:-1]) / 20]
+        sig["leadersDown"] = _sig("leadersDown", 1 if len(under) == len(got) else 0.5 if under else 0,
+                                  f"{len(under)} of {len(got)} below 20-day average",
+                                  ("Below: " + ", ".join(under)) if under else "Both are holding up")
+    else:
+        sig["leadersDown"] = _na("leadersDown", "Waiting for price history")
+    sig["estCuts"] = (_na("estCuts", "Waiting for estimates") if est_up is None else
+                      _sig("estCuts", 1 if est_up <= 45 else 0.5 if est_up <= 55 else 0,
+                           f"{est_up:.0f}% of companies revised up", "Current-year EPS estimate, last 30 days"))
+    value, weight, rows = _total(sig, TOP_SIGNALS, TOP_RULES)
+    return {"score": value, "zone": next(n for f, n in TOP_ZONES if value >= f) if value is not None else None,
+            "coverage": weight, "signals": rows}
 
 
 def _days(a: str, b: str) -> int:
