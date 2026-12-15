@@ -83,7 +83,7 @@ Alpha Vantage endpoint is missing from the plan.
 The barometer measures the bottom side only for now; signs of a market top are
 not built yet.
 
-Eleven signs that a market selloff is ending, each scored at the close as met
+Twelve signs that a market selloff is ending, each scored at the close as met
 (1), partly (0.5) or not yet (0), weighted and combined into one reading from
 0 to 100: under 35 is "Too early", 35 to 64 "Forming", 65 or more "Confirmed".
 
@@ -94,6 +94,7 @@ Eleven signs that a market selloff is ending, each scored at the close as met
 | Internals | Breadth washout; new-lows divergence | Counted over the S&P 500's members |
 | Rates and credit | Two-year Treasury yield; high-yield spread | FRED (`DGS2`, `BAMLH0A0HYM2`) |
 | Confirmation | 90% up-volume day | Counted over the S&P 500's members, by dollar volume |
+| Confirmation | Index trend (technical) | S&P 500 against its 20-day average, and whether that average is rising |
 | Confirmation | Banks and semiconductors | KBE and SOXX against their 20-day averages |
 | Confirmation | Earnings estimates | Share of screened companies whose current-year estimate rose in 30 days |
 

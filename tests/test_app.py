@@ -823,7 +823,12 @@ def test_barometer_scoring():
     by = {s["key"]: s for s in r["signals"]}
     assert by["vixSpike"]["score"] == 1 and by["vixDiv"]["score"] == 1 and by["ust2"]["score"] == 0 and by["credit"]["score"] == 0
     assert [k for k, s in by.items() if s["score"] is None] == ["aaii", "putCall", "washout", "lowsDiv", "thrust", "leaders", "estimates"]
-    assert r["coverage"] == 38 and r["score"] == round(100 * 18 / 38) and r["zone"] == "Forming" and r["asOf"] == days[-1]
+    assert by["trend"]["score"] == 1 and by["trend"]["reading"] == "Above its 20-day average" and "rising" in by["trend"]["detail"]   # the late bounce
+    assert r["coverage"] == 42 and r["score"] == round(100 * 24 / 42) and r["zone"] == "Forming" and r["asOf"] == days[-1]
+    falling = b.score({d: 7000 - 10 * i for i, d in enumerate(days)}, vix, flat, flat, None, None, None, None, days[-1])
+    assert {x["key"]: x for x in falling["signals"]}["trend"]["score"] == 0
+    flatline = dict(zip(days, [7200] * (n - 20) + [7000] * 19 + [7150]))  # a one-day bounce above a 20-day average that is still falling
+    assert {x["key"]: x for x in b.score(flatline, vix, flat, flat, None, None, None, None, days[-1])["signals"]}["trend"]["score"] == 0.5
     assert sum(w for *_, w in b.SIGNALS) == 100 and set(b.RULES) == {k for k, *_ in b.SIGNALS}
     # hand-entered readings count while fresh; rates and credit easing, leadership turning
     manual = {"aaii": {"value": 52.0, "date": days[-3]}, "putCall": {"value": 1.0, "date": "2026-10-01"}}
@@ -861,7 +866,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert client.get("/api/barometer").status_code == 401
     client.post("/login", data={"password": "view-pass"})
     first = client.get("/api/barometer").json()
-    assert first["score"] is None and first["breadth"]["members"] == 0 and len(first["signals"]) == 11
+    assert first["score"] is None and first["breadth"]["members"] == 0 and len(first["signals"]) == 12
     assert [z["name"] for z in first["zones"]] == ["Too early", "Forming", "Confirmed"] and set(first["manual"]) == {"aaii", "putCall"}
 
     fake.members = [f"B{i:02d}" for i in range(60)]

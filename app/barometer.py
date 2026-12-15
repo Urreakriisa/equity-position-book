@@ -1,4 +1,4 @@
-"""Market barometer. Today it scores the bottom side only: eleven signs that a market selloff is ending,
+"""Market barometer. Today it scores the bottom side only: twelve signs that a market selloff is ending,
 each scored 0 (not yet), 0.5 (partly) or 1 (met), combined into one 0-100 reading.
 
 The signs come in the order they tend to appear:
@@ -33,16 +33,17 @@ GROUPS = (("capitulation", "Capitulation", "Sellers are exhausted"),
           ("confirmation", "Confirmation", "Buyers return"))
 # key, group, name, weight
 SIGNALS = (
-    ("vixSpike", "capitulation", "Volatility spike", 9),
-    ("vixDiv", "capitulation", "Volatility divergence", 9),
+    ("vixSpike", "capitulation", "Volatility spike", 8),
+    ("vixDiv", "capitulation", "Volatility divergence", 8),
     ("aaii", "capitulation", "Investor survey (AAII bears)", 7),
     ("putCall", "capitulation", "Put/call ratio", 7),
-    ("washout", "internals", "Breadth washout", 12),
-    ("lowsDiv", "internals", "New-lows divergence", 10),
-    ("ust2", "rates", "Two-year Treasury yield", 11),
-    ("credit", "rates", "High-yield credit spread", 9),
-    ("thrust", "confirmation", "90% up-volume day", 12),
-    ("leaders", "confirmation", "Banks and semiconductors", 8),
+    ("washout", "internals", "Breadth washout", 11),
+    ("lowsDiv", "internals", "New-lows divergence", 9),
+    ("ust2", "rates", "Two-year Treasury yield", 10),
+    ("credit", "rates", "High-yield credit spread", 8),
+    ("thrust", "confirmation", "90% up-volume day", 11),
+    ("trend", "confirmation", "Index trend (technical)", 8),
+    ("leaders", "confirmation", "Banks and semiconductors", 7),
     ("estimates", "confirmation", "Earnings estimates", 6),
 )
 RULES = {
@@ -55,6 +56,7 @@ RULES = {
     "ust2": "Below its 20-day average and 0.25 points under its 60-session high; below the average alone counts half.",
     "credit": "Below its 10-day average and 0.20 points under its 60-session high; no longer widening counts half.",
     "thrust": "A session in the last 10 with 90% of volume in rising stocks; 80% counts half.",
+    "trend": "S&P 500 above its 20-day average with that average higher than five sessions ago; above the average alone counts half.",
     "leaders": "Bank and semiconductor ETFs both above their 20-day average; one counts half.",
     "estimates": "55% of companies with a rising current-year estimate; 45% counts half.",
 }
@@ -262,6 +264,16 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
             sc = 1 if cur < avg and cur <= high - drop else 0.5 if cur <= avg + band else 0
         extra = " Above 5%: credit stress." if key == "credit" and cur >= 5 else ""
         sig[key] = _sig(key, sc, f"{cur:.2f}{unit}", f"{n}-day average {avg:.2f}{unit}, 60-session high {high:.2f}{unit}.{extra}")
+
+    t = _vals(spx, 25)
+    if len(t) >= 25:
+        ma, before = sum(t[-20:]) / 20, sum(t[-25:-5]) / 20
+        above, rising = t[-1] > ma, ma > before
+        sig["trend"] = _sig("trend", 1 if above and rising else 0.5 if above else 0,
+                            f"{'Above' if above else 'Below'} its 20-day average",
+                            f"Index {t[-1]:,.0f} vs {ma:,.0f}; the average is {'rising' if rising else 'falling'}.")
+    else:
+        sig["trend"] = _na("trend", "Waiting for index data")
 
     got = {name: c for name, c in (leaders or {}).items() if len(c) >= 21}
     if len(got) >= 2:
