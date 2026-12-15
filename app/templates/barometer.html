@@ -11,8 +11,9 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 :root{color-scheme:light dark;--bg:#eef1f4;--surface:#fff;--ink:#101922;--muted:#566575;--line:#d9e0e7;--up:#0c7a4b;--dn:#c0342c;--warn:#8a5a00;
+  --c1:#1f5fd0;--c2:#b4530a;
   --sans:"Archivo","Helvetica Neue",Arial,sans-serif;--mono:"IBM Plex Mono",ui-monospace,Menlo,Consolas,monospace}
-@media (prefers-color-scheme:dark){:root{--bg:#0c1117;--surface:#141b23;--ink:#e7edf3;--muted:#8a9aab;--line:#25313d;--up:#3fbf87;--dn:#ef7168;--warn:#e0a93b}}
+@media (prefers-color-scheme:dark){:root{--c1:#6ea8ff;--c2:#f0a35a;--bg:#0c1117;--surface:#141b23;--ink:#e7edf3;--muted:#8a9aab;--line:#25313d;--up:#3fbf87;--dn:#ef7168;--warn:#e0a93b}}
 *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 var(--sans)}
 main{max-width:860px;margin:0 auto;padding:20px 14px 40px;display:flex;flex-direction:column;gap:14px}
 h1{font-size:26px;font-stretch:88%;font-weight:750;margin:0;letter-spacing:-.01em} h2{font-size:12.5px;letter-spacing:.09em;text-transform:uppercase;margin:0 0 10px;font-weight:700}
@@ -24,7 +25,7 @@ h1{font-size:26px;font-stretch:88%;font-weight:750;margin:0;letter-spacing:-.01e
 .scroll{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:14px} th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 thead th{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em} tr.grp th{background:transparent;color:var(--muted);font-size:12px;padding-top:14px}
 td span{display:block;color:var(--muted);font-size:12px;margin-top:2px} td.num,th.num{text-align:right;font-family:var(--mono)} .met{color:var(--up);font-weight:700} .part{color:var(--warn);font-weight:700} .no{color:var(--dn)} .na{color:var(--muted)}
-details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px} .rng button{font:inherit;font-size:12.5px;padding:3px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer} .rng button[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)} #line svg{width:100%;height:auto;display:block} #line text{font:10.5px var(--mono);fill:var(--muted)} .up{color:var(--up)} .dn{color:var(--dn)}
+details summary{cursor:pointer;font-weight:600} .key{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12.5px;margin-bottom:6px} .key i{display:inline-block;width:18px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px} .rng{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px} .rng button{font:inherit;font-size:12.5px;padding:3px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer} .rng button[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)} #line svg{width:100%;height:auto;display:block} #line text{font:10.5px var(--mono);fill:var(--muted)} .up{color:var(--up)} .dn{color:var(--dn)}
 @media (max-width:560px){.w{display:none} .v{font-size:46px}}
 </style>
 </head>
@@ -43,6 +44,7 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
   <section class="card" id="trend" hidden>
     <h2>Trend: the reading at each close</h2>
     <div class="rng" id="rng" role="group" aria-label="Sessions shown"><button type="button" data-n="30">30 days</button><button type="button" data-n="60">60 days</button><button type="button" data-n="120">120 days</button><button type="button" data-n="all">All</button></div>
+    <div class="key" id="lineKey"></div>
     <div id="line"></div>
     <p class="note" id="lineNote"></p>
   </section>
@@ -97,7 +99,7 @@ function trend(){
   document.querySelectorAll('#rng button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.n===String(RANGE))));
   box.replaceChildren();
   if(items.length<2){$('lineNote').textContent='The line appears once two sessions are available.';return}
-  const W=Math.max(300,Math.min(820,box.clientWidth||680)),H=W<420?170:210,L=30,R=8,T=8,B=22,x=i=>L+(W-L-R)*i/(items.length-1),y=v=>T+(H-T-B)*(1-v/100);
+  const W=Math.max(300,Math.min(820,box.clientWidth||680)),H=W<420?190:230,L=30,R=44,T=8,B=22,x=i=>L+(W-L-R)*i/(items.length-1),y=v=>T+(H-T-B)*(1-v/100);
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),add=(tag,at,text)=>{const e=document.createElementNS(ns,tag);for(const k in at)e.setAttribute(k,at[k]);if(text!=null)e.textContent=text;svg.append(e);return e};
   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('role','img');
   const last=items[items.length-1];svg.setAttribute('aria-label',`Barometer reading from ${items[0].d} to ${last.d}, latest ${last.reading}`);
@@ -108,6 +110,12 @@ function trend(){
   if(k>1)add('polyline',{fill:'none','stroke-width':1.8,'stroke-dasharray':'5 4','stroke-linejoin':'round',points:pts(0,Math.min(items.length,k+1)),style:'stroke:var(--muted)'});
   if(items.length-k>1)add('polyline',{fill:'none','stroke-width':2.2,'stroke-linejoin':'round',points:pts(k,items.length),style:'stroke:var(--ink)'});
   items.forEach((h,i)=>add('circle',{cx:x(i),cy:y(h.reading),r:7,fill:'transparent'}).append(Object.assign(document.createElementNS(ns,'title'),{textContent:`${day(h.d)}: ${h.reading}${h.est?' (reconstructed)':''}`})));
+  const IX=[['spx','S&P 500','var(--c1)'],['ndx','Nasdaq-100','var(--c2)']].map(([k,nm,c])=>{const b0=(items.find(h=>h[k])||{})[k];return{nm,c,v:items.map(h=>h[k]&&b0?(h[k]/b0-1)*100:null)}}).filter(q=>q.v.some(v=>v!=null));
+  const pv=IX.flatMap(q=>q.v.filter(v=>v!=null)),pLo=pv.length?Math.min(0,...pv):0,pHi=pv.length?Math.max(0,...pv):1,pad=(pHi-pLo||1)*0.08,y2=v=>T+(H-T-B)*(1-(v-(pLo-pad))/((pHi+pad)-(pLo-pad)));
+  for(const q of IX)add('polyline',{fill:'none','stroke-width':1.6,'stroke-linejoin':'round',opacity:.9,points:q.v.map((v,i)=>v==null?null:x(i).toFixed(1)+','+y2(v).toFixed(1)).filter(Boolean).join(' '),style:`stroke:${q.c}`});
+  if(IX.length)[pLo,0,pHi].filter((v,i,a)=>a.indexOf(v)===i).forEach(v=>add('text',{x:W-R+5,y:y2(v)+3.5},`${v>0?'+':v<0?'−':''}${Math.abs(v).toFixed(0)}%`));
+  const key=$('lineKey');key.replaceChildren();
+  [['Barometer reading (left scale, 0 to 100)','var(--ink)'],...IX.map(q=>[q.nm+' (right scale, % change)',q.c])].forEach(([t,c])=>{const sp=el('span'),sw=el('i');sw.style.background=c;sp.append(sw,t);key.append(sp)});
   add('circle',{cx:x(items.length-1),cy:y(last.reading),r:3.5,style:'fill:var(--ink)'});
   add('text',{x:L,y:H-5},day(items[0].d));add('text',{x:W-R,y:H-5,'text-anchor':'end'},day(last.d));
   box.append(svg);

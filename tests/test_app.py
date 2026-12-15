@@ -954,7 +954,9 @@ def test_barometer_through_the_engine(client, monkeypatch):
         assert [x["code"] for x in w["indexes"]] == ["SPX", "NDX"]
         for x in w["indexes"]:
             assert x["long"] + x["short"] + x["cash"] == w["sessions"] and x["bench"] > 0 and x["value"] > 0 and x["drawdown"] <= 0
-    assert f["history"][-1] == {"d": days[-1], "reading": b["bull"], "est": False} and len(f["history"]) > 30
+    last = f["history"][-1]
+    assert {k: last[k] for k in ("d", "reading", "est")} == {"d": days[-1], "reading": b["bull"], "est": False} and len(f["history"]) > 30
+    assert last["spx"] == f["book"][0]["spx"] and last["ndx"] == f["book"][0]["ndx"] and all(h["spx"] and h["ndx"] for h in f["history"])
     assert all(h["est"] and 0 <= h["reading"] <= 100 for h in f["history"][:-1]) and [h["d"] for h in f["history"]] == sorted(h["d"] for h in f["history"])
     assert b["trend"][-1]["est"] is False and len(b["history"]) == 1 and len(b["books"][0]["rows"]) == 1      # reconstruction never reaches the paper portfolios
     assert len(f["signals"]) == 27 and {x["side"] for x in f["signals"]} == {"bottom", "top"} and f["verify"]["signals"] == 27

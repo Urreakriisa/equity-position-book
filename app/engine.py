@@ -607,6 +607,11 @@ class Engine:
         h = self.store.get("baro:hist") or {}
         return (h.get("items") or []) if h.get("v") == self.HIST_V else []
 
+    def _with_indexes(self, trend: list[dict]) -> list[dict]:
+        """The trend series with each session's index closes, for the overlay on the chart."""
+        spx, ndx = self._index_closes("SPX"), self._index_closes("NDX")
+        return [{**h, "spx": spx.get(h["d"]), "ndx": ndx.get(h["d"])} for h in trend]
+
     def _stances(self, series: list[dict]) -> list[dict]:
         """The stance at each close of a reading series ({d, score, cov}): the confirmed band and the trend leg."""
         if not series:
@@ -677,7 +682,7 @@ class Engine:
                 "topGroups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.TOP_GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": self._baro_hist(),
-                "trend": self.barometer_trend(),
+                "trend": self._with_indexes(self.barometer_trend()),
                 "backtest": self.barometer_backtest(),
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
                 "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE,
@@ -721,7 +726,7 @@ class Engine:
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed")},
-                "history": [{"d": h["d"], "reading": h["score"], "est": h["est"]} for h in b["trend"]],
+                "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
                            "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
