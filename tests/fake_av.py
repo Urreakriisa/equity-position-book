@@ -59,6 +59,12 @@ class FakeAV:
         self.calls.append(("daily", sym))
         return [list(r) for r in self._rows(sym)]
 
+    async def daily_cv(self, sym, full=False):
+        """[date, close, volume]; volume is steady so up-volume follows the price moves."""
+        self.calls.append(("cvfull" if full else "cv", sym))
+        rows = self._rows(sym)
+        return [[r[0], r[4], 1_000_000 + 1000 * (sum(map(ord, sym)) % 50)] for r in (rows if full else rows[-100:])]
+
     async def intraday(self, sym):
         self.calls.append(("intra", sym))
         out = []

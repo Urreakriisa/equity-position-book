@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import afterhours, build
+from . import afterhours, barometer, build
 from .av import AlphaVantage, AVError
 from .engine import PRESET_WATCH, Engine
 from .push import Push, clean_subscription
@@ -50,12 +50,19 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         if not key:
             log.warning("ALPHAVANTAGE_API_KEY is not set: no market data will load")
     delayed = env.get("AV_ENTITLEMENT", "delayed") != "realtime"
-    engine = Engine(store, av, int(env.get("QUOTE_INTERVAL", "60")), delayed)
+    # The after-hours index page is switched off unless INDEXES_PAGE=on. Its code and
+    # stored readings stay in place; while off, nothing is fetched for it.
+    indexes_on = env.get("INDEXES_PAGE", "off").strip().lower() in ("on", "1", "true", "yes")
+    engine = Engine(store, av, int(env.get("QUOTE_INTERVAL", "60")), delayed, indexes=indexes_on)
     # Push notifications identify the sender by a contact address: the app's own URL.
     domain = env.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
     push = Push(store, env.get("VAPID_SUBJECT") or (f"https://{domain}" if domain else "https://github.com/Urreakriisa/equity-position-book"))
 
     def notify(e: dict) -> None:
+        if e.get("kind") == "barometer":
+            push.send(f'Market barometer: {e["zone"]} ({e["score"]}/100)',
+                      f'Moved from "{e["was"]}" to "{e["zone"]}" at the {e["day"]} close.', e["id"])
+            return
         where = " (watchlist)" if e.get("watch") else ""
         if e.get("kind") == "price":
             push.send(f'{e["ticker"]} {"reached" if e["dir"] == "above" else "fell to"} {e["last"]:,.2f}{where}',
@@ -186,20 +193,32 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
 
     # The after-hours index page is public: it shows market indexes only, nothing
     # about the portfolio, and the API behind it returns no positions or settings.
+    def indexes_enabled():
+        if not indexes_on:
+            raise HTTPException(404, "The after-hours index page is switched off")
+
     @app.get("/indexes")
     def indexes_page():
+        if not indexes_on:
+            return HTMLResponse("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+                                "<title>Index page off</title><body style='font:16px/1.5 system-ui;margin:40px auto;max-width:520px;padding:0 20px'>"
+                                "<h1 style='font-size:22px'>The after-hours index page is switched off</h1>"
+                                "<p>Its data is not being collected for now.</p></body>", status_code=404)
         return FileResponse(HERE / "templates" / "indexes.html", media_type="text/html")
 
     @app.get("/indexes.webmanifest")
     def indexes_manifest():
+        indexes_enabled()
         return FileResponse(HERE / "static" / "indexes.webmanifest", media_type="application/manifest+json")
 
     @app.get("/api/afterhours")
     def api_afterhours():
+        indexes_enabled()
         return engine.extended()
 
     @app.get("/api/afterhours/path")
     def api_afterhours_path(code: str = "SPX"):
+        indexes_enabled()
         if code not in afterhours.INDEXES:
             raise HTTPException(404, "Unknown index")
         x = store.get(f"ah:{code}") or {}
@@ -235,6 +254,34 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
     async def api_ideas(request: Request):
         need(request)
         return await asyncio.to_thread(engine.ideas)
+
+    # ---- market-bottom barometer --------------------------------------------
+    @app.get("/api/barometer")
+    async def api_barometer(request: Request):
+        need(request)
+        return await asyncio.to_thread(engine.barometer)
+
+    @app.put("/api/barometer/manual")
+    async def put_barometer_manual(request: Request):
+        """The two readings with no data feed, typed in by hand: an empty value clears one."""
+        need(request, edit=True)
+        body, values = await json_body(request), {}
+        for key, spec in barometer.MANUAL.items():
+            if key not in body:
+                continue
+            v = body[key]
+            if v is None or v == "":
+                values[key] = None
+                continue
+            try:
+                x = float(v)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f'{spec["label"]} must be a number') from None
+            if not (spec["min"] <= x <= spec["max"]):
+                raise HTTPException(400, f'{spec["label"]} must be between {spec["min"]:g} and {spec["max"]:g}')
+            values[key] = x
+        await asyncio.to_thread(engine.set_barometer_manual, values)
+        return await asyncio.to_thread(engine.barometer)
 
     lookups: list[float] = []
 

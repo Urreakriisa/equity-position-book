@@ -78,9 +78,42 @@ holdings; the weekly screen adds up to about 35 a minute while it runs. Set
 (no positions and no messages), which is the quickest way to see whether an
 Alpha Vantage endpoint is missing from the plan.
 
-## After-hours indexes (`/indexes`)
+## Market bottom barometer (the Barometer tab)
 
-A second page, public (no password) and installable to the Home Screen as its
+Eleven signs that a market selloff is ending, each scored at the close as met
+(1), partly (0.5) or not yet (0), weighted and combined into one reading from
+0 to 100: under 35 is "Too early", 35 to 64 "Forming", 65 or more "Confirmed".
+
+| Group | Sign | Source |
+| --- | --- | --- |
+| Capitulation | Volatility spike; volatility divergence at a retest | VIX from FRED (`VIXCLS`), S&P 500 from FRED |
+| Capitulation | AAII bearish %, total put/call ratio | Typed in on the tab (no data feed); they count for 10 and 6 days |
+| Internals | Breadth washout; new-lows divergence | Counted over the S&P 500's members |
+| Rates and credit | Two-year Treasury yield; high-yield spread | FRED (`DGS2`, `BAMLH0A0HYM2`) |
+| Confirmation | 90% up-volume day | Counted over the S&P 500's members, by dollar volume |
+| Confirmation | Banks and semiconductors | KBE and SOXX against their 20-day averages |
+| Confirmation | Earnings estimates | Share of screened companies whose current-year estimate rose in 30 days |
+
+The exact thresholds are shown beside each sign and live in `app/barometer.py`.
+
+- **Breadth data:** once a day after the close the app loads closes and volumes
+  for every S&P 500 member (`TIME_SERIES_DAILY_ADJUSTED`): the whole history the
+  first time (about ten minutes), then 100 sessions per stock, about 500
+  requests a day. A stock whose closes were restated by a split is reloaded.
+- **Timing:** every reading is end of day. The FRED series run a session behind.
+- A sign with no data is left out and the reading is scored on the remaining
+  weights; the tab says how much of the weight was scored.
+- One reading per session is kept for the history line. When the reading moves
+  into a new zone, a push alert goes to every device with alerts enabled.
+- `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).
+
+## After-hours indexes (`/indexes`): switched off
+
+This page is off unless the `INDEXES_PAGE` variable is set to `on`. While off,
+`/indexes` and its endpoints answer 404, the link on the index tape is hidden,
+and nothing is fetched for it; its code and stored readings stay in place.
+
+When on, a second page, public (no password) and installable to the Home Screen as its
 own app, shows the Dow,
 S&P 500 and Nasdaq-100 in pre-market and after-hours trading. Alpha Vantage's
 quotes stop at the close, so each index is rebuilt from its members' intraday
@@ -137,9 +170,9 @@ with made-up market data and no key, run the `tests/run_local.py` module
 
 ## Security notes
 
-- Everything except the sign-in page, `/healthz` and the after-hours index page
-  (`/indexes` and its two read-only endpoints, which carry no portfolio data)
-  needs the password.
+- Everything except the sign-in page and `/healthz` needs the password. The
+  after-hours index page (`/indexes` and its two read-only endpoints, which
+  carry no portfolio data) is public when it is switched on.
 - The Alpha Vantage key lives only in Railway's variables. It is never sent to
   the browser or written to logs.
 - No positions or keys are stored in this repository. Positions live in the

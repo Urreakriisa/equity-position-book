@@ -66,6 +66,28 @@ def parse_daily(data: dict) -> list[list]:
     return out
 
 
+def parse_daily_cv(data: dict) -> list[list]:
+    """TIME_SERIES_DAILY_ADJUSTED -> ascending [date, close, volume], both
+    adjusted for splits, for the market-breadth counts."""
+    series = next((v for k, v in data.items() if k.startswith("Time Series") and isinstance(v, dict)), None)
+    if not series:
+        raise AVError("no daily series returned")
+    out, factor = [], 1.0
+    for day in sorted(series, reverse=True):
+        r = series[day]
+        c = _f(r.get("4. close"))
+        if not c or c <= 0:
+            continue
+        out.append([day, round(c / factor, 4), int((_f(r.get("6. volume")) or 0) * factor)])
+        split = _f(r.get("8. split coefficient")) or 1.0
+        if split > 0 and split != 1.0:
+            factor *= split
+    out.reverse()
+    if len(out) < 2:
+        raise AVError("too little history")
+    return out
+
+
 def parse_intraday(data: dict) -> list[list]:
     """TIME_SERIES_INTRADAY (60min) -> ascending [timestamp, o, h, l, c] for
     regular-session bars. Timestamps are US Eastern, marking the end of each bar."""
@@ -290,6 +312,11 @@ class AlphaVantage:
     async def daily(self, symbol: str) -> list[list]:
         return parse_daily(await self._call(True, function="TIME_SERIES_DAILY_ADJUSTED",
                                             symbol=symbol, outputsize="full"))
+
+    async def daily_cv(self, symbol: str, full: bool = False) -> list[list]:
+        """Closes and volumes: the last 100 sessions, or the whole history."""
+        return parse_daily_cv(await self._call(True, function="TIME_SERIES_DAILY_ADJUSTED", symbol=symbol,
+                                               outputsize="full" if full else "compact"))
 
     async def intraday(self, symbol: str) -> list[list]:
         return parse_intraday(await self._call(True, function="TIME_SERIES_INTRADAY", symbol=symbol,

@@ -32,8 +32,13 @@ def parse(text: str) -> dict[str, float]:
     return out
 
 
+# Daily market series for the barometer: the VIX, the two-year Treasury yield
+# and the high-yield bond spread (ICE BofA option-adjusted, in percent).
+MARKET = {"VIX": "VIXCLS", "UST2": "DGS2", "HY": "BAMLH0A0HYM2"}
+
+
 async def closes(code: str, years: int = 3) -> dict[str, float]:
-    series = SERIES.get(code)
+    series = SERIES.get(code) or MARKET.get(code)
     if not series:
         raise AVError("no FRED series for this index")
     start = (dt.date.today() - dt.timedelta(days=365 * years + 30)).isoformat()

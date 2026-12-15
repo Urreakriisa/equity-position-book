@@ -8,7 +8,7 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import afterhours, analytics, build, econ, fred, ideas
+from . import afterhours, analytics, barometer, build, econ, fred, ideas
 from .av import AVError
 from .store import Store
 
@@ -27,7 +27,10 @@ MEMBER_ETFS = ("SPY", "QQQ", "DIA")   # index members, with weights, for the ext
 WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
-         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)"}
+         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth"}
+LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
+BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
 
 
@@ -57,8 +60,11 @@ def sma(values: list[float], n: int) -> float | None:
 
 
 class Engine:
-    def __init__(self, store: Store, av, quote_interval: int = 60, delayed: bool = True):
+    def __init__(self, store: Store, av, quote_interval: int = 60, delayed: bool = True, indexes: bool = False):
         self.store, self.av = store, av
+        self.indexes = indexes          # the after-hours index page and its background rebuild
+        self.breadth_pause = 0.3        # seconds between stocks in the daily breadth pass
+        self._breadth_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
         self._failed: dict[str, float] = {}
@@ -85,7 +91,9 @@ class Engine:
         if self.av is None:
             return
         self._tasks = [asyncio.create_task(self._quote_loop()), asyncio.create_task(self._slow_loop()),
-                       asyncio.create_task(self._universe_loop()), asyncio.create_task(self._extended_loop())]
+                       asyncio.create_task(self._universe_loop()), asyncio.create_task(self._breadth_loop())]
+        if self.indexes:
+            self._tasks.append(asyncio.create_task(self._extended_loop()))
 
     async def stop(self):
         for t in self._tasks:
@@ -131,7 +139,7 @@ class Engine:
         while True:
             try:
                 held, watch = await asyncio.to_thread(self.held), await asyncio.to_thread(self.watchlist)
-                for s in dict.fromkeys(held + self.etfs() + watch):
+                for s in dict.fromkeys(held + self.etfs() + watch + list(LEADERS.values())):
                     await self._ensure_history(s)
                 for s in dict.fromkeys(held + watch):
                     await self._fresh("ov", s, 24 * 3600, self._load_overview, ver=OV_VERSION)
@@ -140,6 +148,9 @@ class Engine:
                 await self._fresh("rates", "", 12 * 3600, self._load_rates)
                 for code in fred.SERIES:
                     await self._fresh("idx", code, 4 * 3600, self._load_index, quiet=True)
+                for code in fred.MARKET:
+                    await self._fresh("fs", code, 4 * 3600, self._load_market, quiet=True)
+                await asyncio.to_thread(self.barometer_tick)
                 await self._fresh("ecal", "", 12 * 3600, self._load_calendar)
                 for s in dict.fromkeys(held + watch):
                     await self._fresh("earn", s, 24 * 3600, self._load_earnings)
@@ -332,6 +343,131 @@ class Engine:
     async def _load_etf(self, sym):
         weights = await self.av.etf_weights(sym)
         return {"symbols": list(weights), "weights": weights}
+
+    # ---- market-bottom barometer ------------------------------------------------
+    async def _load_market(self, code):
+        return {"c": await self.market_source(code)}
+
+    async def market_source(self, code):
+        return await fred.closes(code, years=1)
+
+    async def _breadth_loop(self):
+        """Once a day after the close, reload closes and volumes for every S&P 500
+        member and recount market breadth."""
+        await asyncio.sleep(90)
+        while True:
+            try:
+                if self.breadth_due():
+                    await self.breadth_pass()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("breadth loop")
+            await asyncio.sleep(600)
+
+    def breadth_due(self) -> bool:
+        have = (self.store.get("baro:breadth") or {}).get("end") or ""
+        now = now_ny()
+        soon = now.weekday() < 5 and dt.time(16, 20) <= now.time() < dt.time(20, 0)   # the day's bars may not be out yet
+        return have < last_session() and time.time() - self._breadth_tried > (1800 if soon else 6 * 3600)
+
+    async def breadth_pass(self) -> int:
+        """Returns how many stocks were loaded. A stock already up to date costs
+        nothing; one that is behind costs one call (100 sessions), or its whole
+        history the first time or after a split."""
+        self._breadth_tried = time.time()
+        await self._fresh("etf", BREADTH_ETF, WEEK, self._load_etf, quiet=True)
+        want, done = last_session(), 0
+        for sym in self.members(BREADTH_ETF):
+            cur = self.store.get(f"bd:{sym}")
+            if cur and cur.get("end", "") >= want:
+                continue
+            async def load(s, cur=cur):
+                done_rows = lambda rows: [r for r in rows if r[0] <= want]     # drop an unfinished session
+                rec = barometer.merge(cur, done_rows(await self.av.daily_cv(s))) if cur else None
+                if rec is None:
+                    rows = done_rows(await self.av.daily_cv(s, full=True))
+                    if len(rows) < 2:
+                        raise AVError("too little history")
+                    rec = barometer.compact(rows)
+                return rec
+            if await self._fresh("bd", sym, 0, load, quiet=True):
+                done += 1
+                await asyncio.sleep(self.breadth_pause)
+        await asyncio.to_thread(self.breadth_count)
+        await asyncio.to_thread(self.barometer_tick)
+        return done
+
+    def breadth_count(self) -> dict | None:
+        records = {s: r for s in self.members(BREADTH_ETF) if (r := self.store.get(f"bd:{s}"))}
+        dates = [r[0] for r in (self.store.get(f"hist:{BREADTH_ETF}") or {}).get("rows") or []]
+        out = barometer.breadth(records, dates)
+        if out:
+            out["members"] = len(self.members(BREADTH_ETF))
+            self.store.put("baro:breadth", {**out, "at": time.time()})
+        return out
+
+    def _spx_closes(self) -> dict[str, float]:
+        """S&P 500 closes from FRED, plus the latest session scaled from SPY when FRED is a day behind."""
+        closes = dict((self.store.get("idx:SPX") or {}).get("c") or {})
+        cl = self.close_level("SPX") if closes else None
+        if cl and cl["date"] and cl["date"] > max(closes):
+            closes[cl["date"]] = round(cl["level"], 2)
+        return closes
+
+    def barometer_manual(self) -> dict:
+        return (self.store.get("baro:manual") or {}).get("values") or {}
+
+    def set_barometer_manual(self, values: dict) -> None:
+        cur, today = self.barometer_manual(), now_ny().date().isoformat()
+        for key, v in values.items():
+            if v is None:
+                cur.pop(key, None)
+            else:
+                cur[key] = {"value": v, "date": today}
+        self.store.put("baro:manual", {"values": cur})
+        self.barometer_tick()
+
+    def barometer_now(self) -> dict:
+        mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
+        leaders = {name: [r[4] for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or []]
+                   for name, etf in LEADERS.items()}
+        ests = [self.store.get(f"est:{s}") for s in self.universe()]
+        return barometer.score(self._spx_closes(), mkt["VIX"], mkt["UST2"], mkt["HY"],
+                               self.store.get("baro:breadth"), leaders, self.barometer_manual(),
+                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat())
+
+    def barometer_tick(self) -> dict:
+        """Recompute, keep one reading per session, and alert when the zone changes."""
+        b = self.barometer_now()
+        if b["score"] is None or not b["asOf"]:
+            return b
+        hist = (self.store.get("baro:hist") or {}).get("items") or []
+        prev = next((h for h in reversed(hist) if h["d"] < b["asOf"]), None)
+        same = hist[-1] if hist and hist[-1]["d"] == b["asOf"] else None
+        entry = {"d": b["asOf"], "score": b["score"], "zone": b["zone"], "cov": b["coverage"]}
+        if same != entry:
+            hist = [h for h in hist if h["d"] != b["asOf"]] + [entry]
+            self.store.put("baro:hist", {"items": sorted(hist, key=lambda h: h["d"])[-400:]})
+        if prev and prev["zone"] != b["zone"] and b["coverage"] >= 60:
+            self._fire({"id": f'baro-{b["asOf"]}-{b["zone"]}', "kind": "barometer", "ticker": "MARKET",
+                        "day": b["asOf"], "zone": b["zone"], "was": prev["zone"], "score": b["score"], "at": time.time()})
+        return b
+
+    def barometer(self) -> dict:
+        """Everything the Barometer tab shows."""
+        b = self.barometer_now()
+        br = self.store.get("baro:breadth") or {}
+        members = self.members(BREADTH_ETF)
+        loaded = sum(1 for s in members if self.store.get(f"bd:{s}"))
+        series = {k: br.get(k) for k in ("dates", "above50", "lows", "upvol")} if br else None
+        return {**b, "zones": [{"from": f, "name": n} for f, n in reversed(barometer.ZONES)],
+                "groups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.GROUPS],
+                "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
+                "history": (self.store.get("baro:hist") or {}).get("items") or [],
+                "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
+                            "loaded": loaded, "series": series},
+                "feeds": {k: self.feed_status()[k] for k in ("fs", "bd", "idx", "etf")}}
 
     # ---- extended-hours indexes --------------------------------------------
     # Refresh cadence per index in extended hours, seconds. The key allows about 75
@@ -640,7 +776,7 @@ class Engine:
             level = round(lv_idx["close"] * view["last"] / lv_idx["etfClose"], 2) if lv_idx else view["last"]
             ah = self.store.get(f"ah:{code}") or {}
             ext = ({"level": ah.get("level"), "chgPct": ah["chgPct"], "asOf": ah["asOf"], "day": ah["closeDay"]}
-                   if ah.get("ready") and ah.get("asOf") and ah["closeDay"] >= view["asOf"][:10] else None)
+                   if self.indexes and ah.get("ready") and ah.get("asOf") and ah["closeDay"] >= view["asOf"][:10] else None)
             tape.append({"sym": code, "name": name if lv_idx else f"{name} ({etf})", "last": level,
                          "chgPct": round((view["last"] / view["prevClose"] - 1) * 100, 2),
                          "asOf": view["asOf"][5:], "scaled": bool(lv_idx), "ext": ext})
@@ -671,7 +807,7 @@ class Engine:
             "alertEvents": [e for e in (self.store.get("alert_events") or {}).get("items", [])
                             if e["ticker"] in held or e["ticker"] in watchlist][-30:],
             "canWrite": can_write, "delayed": self.delayed, "histVersion": version,
-            "configured": self.av is not None, "error": self.last_error,
+            "configured": self.av is not None, "error": self.last_error, "indexesPage": self.indexes,
             "feeds": self.feed_status(detail=True), "dataVersion": self.data_version(lots, version),
             "build": build.info(),
         }

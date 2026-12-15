@@ -62,9 +62,11 @@ def test_parse_news_filters_by_relevance():
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
+def client(tmp_path, monkeypatch, request):
     import app.engine as engine_mod
     monkeypatch.setattr(engine_mod.Engine, "index_source", lambda self, code: _fake_index(self, code))
+    monkeypatch.setattr(engine_mod.Engine, "market_source", lambda self, code: _fake_market(self, code))
+    monkeypatch.setenv("INDEXES_PAGE", "on" if getattr(request, "param", None) == "indexes" else "off")
     monkeypatch.setenv("APP_PASSWORD", "edit-pass")
     monkeypatch.setenv("VIEW_PASSWORD", "view-pass")
     monkeypatch.setenv("SECRET_KEY", "test-secret")
@@ -83,6 +85,11 @@ def client(tmp_path, monkeypatch):
 async def _fake_index(engine, code):
     engine.av.calls.append(("idx", code))
     return engine.av.index_closes(code)
+
+
+async def _fake_market(engine, code):
+    engine.av.calls.append(("fs", code))
+    return dict(engine.market[code])
 
 
 def load(engine, symbols):
@@ -674,6 +681,7 @@ def test_index_levels_from_fred(client):
     assert hist["^IXIC"]["d"][-1] < hist["ONEQ"]["d"][-1]                            # FRED lags a day
 
 
+@pytest.mark.parametrize("client", ["indexes"], indirect=True)
 def test_after_hours_index_rebuild(client):
     from app import afterhours
     from app.av import parse_etf_weights
@@ -763,3 +771,129 @@ def test_splice_one_minute_prints_onto_the_close():
     # 1-minute regular bars (09:31 onward) count as regular, not pre-market
     sp = split_bars([["2026-12-08 09:29", 1, 1, 1, 1], ["2026-12-08 09:31", 1, 1, 1, 2], ["2026-12-08 09:32", 1, 1, 1, 3]])
     assert sp["close"] == 3 and sp["ext"] == []
+
+
+def test_index_page_is_switched_off_by_default(client):
+    assert client.get("/indexes").status_code == 404 and "switched off" in client.get("/indexes").text
+    assert client.get("/api/afterhours").status_code == 404 and client.get("/api/afterhours/path?code=DJI").status_code == 404
+    assert client.get("/indexes.webmanifest").status_code == 404
+    client.post("/login", data={"password": "view-pass"})
+    load(client.engine, client.engine.etfs())
+    client.engine.store.put("ah:DJI", {"ready": True, "asOf": "2099-01-01 18:00", "closeDay": "2099-01-01", "chgPct": 0.1, "level": 1.0})
+    st = client.get("/api/state").json()
+    assert st["indexesPage"] is False and all(x["ext"] is None for x in st["market"]["indexes"]["list"])
+    assert client.engine.indexes is False and "/indexes" in client.get("/").text      # the link is drawn only when on
+
+
+def test_barometer_scoring():
+    from app import barometer as b
+    from app.av import parse_daily_cv
+    row = lambda c, v, split="1.0": {"4. close": str(c), "6. volume": str(v), "8. split coefficient": split}
+    rows = parse_daily_cv({"Time Series (Daily)": {"2026-01-02": row(100, 10), "2026-01-05": row(104, 20),
+                                                   "2026-01-06": row(53, 60, "2.0"), "2026-01-07": row(54, 70)}})
+    assert rows == [["2026-01-02", 50.0, 20], ["2026-01-05", 52.0, 40], ["2026-01-06", 53.0, 60], ["2026-01-07", 54.0, 70]]
+    with pytest.raises(AVError):
+        parse_daily_cv({"Time Series (Daily)": {"2026-01-02": row(100, 10)}})
+    # one record per stock: newer rows join on, a restated close (a split) forces a full reload
+    rec = b.compact(rows[:3])
+    assert rec == {"end": "2026-01-06", "c": [50.0, 52.0, 53.0], "v": [20, 40, 60]}
+    assert b.merge(rec, rows[1:]) == {"end": "2026-01-07", "c": [50.0, 52.0, 53.0, 54.0], "v": [20, 40, 60, 70]}
+    assert b.merge(rec, rows[:3]) == rec and b.merge(rec, rows[3:]) is None and b.merge(None, rows) is None
+    assert b.merge(rec, [["2026-01-06", 26.5, 120], ["2026-01-07", 27.0, 140]]) is None
+    # breadth: 60 stocks falling for 300 sessions and 40 rising; on the last session the fallers bounce
+    def rec_for(up, n=320):
+        c = [100 * (1.002 if up else 0.998) ** i for i in range(n)]
+        if not up:
+            c[-1] = c[-2] * 1.01
+        return {"end": "2026-12-14", "c": c, "v": [1000] * 15}
+    recs = {f"D{i}": rec_for(False) for i in range(60)} | {f"U{i}": rec_for(True) for i in range(40)}
+    recs["STALE"] = {"end": "2026-12-01", "c": [1.0] * 320, "v": [1] * 15}
+    br = b.breadth(recs, [f"2026-12-{d:02d}" for d in range(1, 15)])
+    assert br["stocks"] == 100 and br["end"] == "2026-12-14" and len(br["above50"]) == len(br["lows"]) == 60
+    assert br["above50"][-1] == 40.0 and br["lows"][-2] == 60.0 and br["lows"][-1] == 0.0      # the bounce ends the new lows
+    assert br["upvol"][-1] == 100.0 and br["upvol"][-2] == 70.4 and br["upvol"][0] is None and br["dates"][-1] == "2026-12-14"   # by dollar volume: the risers are the dearer stocks
+    assert b.breadth({"A": rec_for(True)}) is None and b.breadth({}) is None                   # too few stocks to count
+    # the reading: a volatility spike, a retest on calmer volatility, nothing else yet
+    days = [f"2026-{m:02d}-{d:02d}" for m in (9, 10, 11) for d in range(1, 29)]
+    n = len(days)
+    spx = {d: 7000 - 10 * min(i, 60) + (30 if i > 78 else 0) for i, d in enumerate(days)}
+    vix = {d: 36.0 if i == 60 else 22.0 for i, d in enumerate(days)}
+    flat = {d: 4.5 for d in days}
+    r = b.score(spx, vix, flat, {d: 3.0 + i / 100 for i, d in enumerate(days)}, None, None, None, None, days[-1])
+    by = {s["key"]: s for s in r["signals"]}
+    assert by["vixSpike"]["score"] == 1 and by["vixDiv"]["score"] == 1 and by["ust2"]["score"] == 0 and by["credit"]["score"] == 0
+    assert [k for k, s in by.items() if s["score"] is None] == ["aaii", "putCall", "washout", "lowsDiv", "thrust", "leaders", "estimates"]
+    assert r["coverage"] == 38 and r["score"] == round(100 * 18 / 38) and r["zone"] == "Forming" and r["asOf"] == days[-1]
+    assert sum(w for *_, w in b.SIGNALS) == 100 and set(b.RULES) == {k for k, *_ in b.SIGNALS}
+    # hand-entered readings count while fresh; rates and credit easing, leadership turning
+    manual = {"aaii": {"value": 52.0, "date": days[-3]}, "putCall": {"value": 1.0, "date": "2026-10-01"}}
+    easing = {d: 4.9 - (0.4 if i > n - 6 else 0) for i, d in enumerate(days)}
+    r = b.score(spx, vix, easing, easing, br, {"Banks": [10.0] * 20 + [11.0], "Semiconductors": [10.0] * 21}, manual, 60.0, days[-1])
+    by = {s["key"]: s for s in r["signals"]}
+    assert by["aaii"]["score"] == 1 and by["putCall"]["score"] is None and "Out of date" in by["putCall"]["reading"]
+    assert by["ust2"]["score"] == 1 and by["credit"]["score"] == 1 and by["leaders"]["score"] == 0.5 and by["estimates"]["score"] == 1
+    assert by["thrust"]["score"] == 1 and by["washout"]["score"] == 0 and r["coverage"] == 93
+    assert [b.zone(x) for x in (0, 34, 35, 64, 65, 100)] == ["Too early"] * 2 + ["Forming"] * 2 + ["Confirmed"] * 2
+    empty = b.score(None, None, None, None, None, None, None, None, days[-1])
+    assert empty["score"] is None and empty["zone"] is None and empty["coverage"] == 0
+    assert b.estimates_up([{"fy1": {"chg30": 0.01}}] * 30 + [{"fy1": {"chg30": -0.01}}] * 30) == 50.0 and b.estimates_up([]) is None
+
+
+def test_barometer_through_the_engine(client, monkeypatch):
+    eng, fake = client.engine, client.fake
+    eng.breadth_pause = 0
+    assert client.get("/api/barometer").status_code == 401
+    client.post("/login", data={"password": "view-pass"})
+    first = client.get("/api/barometer").json()
+    assert first["score"] is None and first["breadth"]["members"] == 0 and len(first["signals"]) == 11
+    assert [z["name"] for z in first["zones"]] == ["Too early", "Forming", "Confirmed"] and set(first["manual"]) == {"aaii", "putCall"}
+
+    fake.members = [f"B{i:02d}" for i in range(60)]
+    days = [r[0] for r in fake._rows("SPY")]
+    eng.market = {"VIX": {d: 36.0 if i == len(days) - 12 else 21.0 for i, d in enumerate(days)},
+                  "UST2": {d: 4.6 for d in days}, "HY": {d: 3.5 for d in days}}
+    async def feeds():
+        for s in eng.etfs() + ["KBE", "SOXX"]:
+            await eng._ensure_history(s)
+        await eng._fresh("idx", "SPX", 0, eng._load_index)
+        for code in eng.market:
+            await eng._fresh("fs", code, 0, eng._load_market)
+    asyncio.run(feeds())
+    assert asyncio.run(eng.breadth_pass()) == 60
+    assert sum(1 for c in fake.calls if c[0] == "cvfull") == 60 and not any(c[0] == "cv" for c in fake.calls)
+    assert asyncio.run(eng.breadth_pass()) == 60                      # the stand-in history never reaches today, so each is asked again
+    assert sum(1 for c in fake.calls if c[0] == "cvfull") == 60 and sum(1 for c in fake.calls if c[0] == "cv") == 60   # 100 sessions, not the whole history
+    b = client.get("/api/barometer").json()
+    by = {s["key"]: s for s in b["signals"]}
+    assert b["breadth"]["stocks"] == 60 and b["breadth"]["loaded"] == 60 and b["breadth"]["end"] == days[-1]
+    assert len(b["breadth"]["series"]["above50"]) == 60 and b["breadth"]["series"]["dates"][-1] == days[-1]
+    assert b["score"] is not None and b["coverage"] == 80 and by["vixSpike"]["score"] == 1 and by["washout"]["score"] is not None
+    assert by["aaii"]["reading"] == "Not entered" and by["estimates"]["score"] is None and by["leaders"]["score"] is not None
+    assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["score"], "zone": b["zone"], "cov": 80}]
+    assert client.get("/healthz").json()["feeds"]["bd"] == "ok" and client.get("/healthz").json()["feeds"]["fs"] == "ok"
+
+    # hand-entered readings: edit access only, validated, clearable
+    put = lambda body: client.put("/api/barometer/manual", json=body)
+    assert put({"aaii": 51}).status_code == 403
+    client.post("/login", data={"password": "edit-pass"})
+    assert put({"aaii": 140}).status_code == 400 and put({"putCall": "high"}).status_code == 400
+    b2 = put({"aaii": 51, "putCall": "1.15"}).json()
+    by = {s["key"]: s for s in b2["signals"]}
+    assert by["aaii"]["score"] == 1 and by["putCall"]["score"] == 1 and b2["coverage"] == 94 and b2["score"] > b["score"]
+    assert b2["manual"]["aaii"]["value"] == 51 and b2["manual"]["aaii"]["date"] and len(b2["history"]) == 1
+    assert put({"aaii": ""}).json()["coverage"] == 87
+
+    # one alert when the reading moves into a new zone
+    sent = []
+    monkeypatch.setattr(client.app.state.push, "send", lambda title, body, tag: sent.append((title, body, tag)))
+    now = client.get("/api/barometer").json()
+    other = next(z["name"] for z in now["zones"] if z["name"] != now["zone"])
+    eng.store.put("baro:hist", {"items": [{"d": "2026-01-02", "score": 1, "zone": other, "cov": 90}]})
+    eng.barometer_tick()
+    eng.barometer_tick()
+    assert len(sent) == 1 and now["zone"] in sent[0][0] and other in sent[0][1] and sent[0][2] == f'baro-{days[-1]}-{now["zone"]}'
+    assert [h["d"] for h in eng.store.get("baro:hist")["items"]] == ["2026-01-02", days[-1]]
+    st = client.get("/api/state").json()
+    assert not any(e.get("kind") == "barometer" for e in st["alertEvents"])
+    page = client.get("/").text
+    assert 'data-tab="barometer"' in page and 'id="tab-barometer"' in page

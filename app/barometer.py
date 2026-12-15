@@ -1,0 +1,253 @@
+"""Market-bottom barometer: eleven signs that a market selloff is ending,
+each scored 0 (not yet), 0.5 (partly) or 1 (met), combined into one 0-100 reading.
+
+The signs come in the order they tend to appear:
+  capitulation   sellers are exhausted (volatility spike, sentiment, options)
+  internals      fewer stocks are falling (breadth washout, fewer new lows)
+  rates & credit the pressure eases (two-year yield, high-yield spread)
+  confirmation   buyers return (90% up-volume day, leadership, estimates)
+
+Everything here is a pure function of daily closing data; the engine fetches,
+stores and schedules. All readings are end of day.
+"""
+from __future__ import annotations
+
+KEEP_CLOSES = 320          # per stock: enough for a 252-day low on each of the last 60 sessions
+KEEP_VOLUMES = 15
+SERIES_DAYS = 60
+MIN_STOCKS = 50            # fewer than this and the breadth counts are not shown
+
+ZONES = ((65, "Confirmed"), (35, "Forming"), (0, "Too early"))
+GROUPS = (("capitulation", "Capitulation", "Sellers are exhausted"),
+          ("internals", "Internals", "Fewer stocks are falling"),
+          ("rates", "Rates and credit", "The pressure eases"),
+          ("confirmation", "Confirmation", "Buyers return"))
+# key, group, name, weight
+SIGNALS = (
+    ("vixSpike", "capitulation", "Volatility spike", 9),
+    ("vixDiv", "capitulation", "Volatility divergence", 9),
+    ("aaii", "capitulation", "Investor survey (AAII bears)", 7),
+    ("putCall", "capitulation", "Put/call ratio", 7),
+    ("washout", "internals", "Breadth washout", 12),
+    ("lowsDiv", "internals", "New-lows divergence", 10),
+    ("ust2", "rates", "Two-year Treasury yield", 11),
+    ("credit", "rates", "High-yield credit spread", 9),
+    ("thrust", "confirmation", "90% up-volume day", 12),
+    ("leaders", "confirmation", "Banks and semiconductors", 8),
+    ("estimates", "confirmation", "Earnings estimates", 6),
+)
+RULES = {
+    "vixSpike": "VIX above 35 in the last 30 sessions; above 28 counts half.",
+    "vixDiv": "Index within 3% of its 60-session low while the VIX stays at least 20% under its peak; within 6% counts half.",
+    "aaii": "Bears at 50% or more; 42% counts half.",
+    "putCall": "1.10 or higher; 0.95 counts half.",
+    "washout": "Under 20% of S&P 500 stocks above their 50-day average in the last 20 sessions; under 30% counts half.",
+    "lowsDiv": "Index near its low with half as many stocks at new lows as at the peak; three quarters counts half.",
+    "ust2": "Below its 20-day average and 0.25 points under its 60-session high; below the average alone counts half.",
+    "credit": "Below its 10-day average and 0.20 points under its 60-session high; no longer widening counts half.",
+    "thrust": "A session in the last 10 with 90% of volume in rising stocks; 80% counts half.",
+    "leaders": "Bank and semiconductor ETFs both above their 20-day average; one counts half.",
+    "estimates": "55% of companies with a rising current-year estimate; 45% counts half.",
+}
+MANUAL = {"aaii": {"label": "AAII bearish %", "min": 0, "max": 100, "maxAgeDays": 10},
+          "putCall": {"label": "Total put/call ratio", "min": 0.2, "max": 3, "maxAgeDays": 6}}
+
+
+def zone(score: float) -> str:
+    return next(name for floor, name in ZONES if score >= floor)
+
+
+# ---- breadth: one compact record per stock ----------------------------------
+def compact(rows: list[list]) -> dict:
+    """[date, close, volume] rows -> what is kept per stock."""
+    rows = rows[-KEEP_CLOSES:]
+    return {"end": rows[-1][0], "c": [r[1] for r in rows], "v": [r[2] for r in rows[-KEEP_VOLUMES:]]}
+
+
+def merge(cur: dict | None, rows: list[list]) -> dict | None:
+    """Add newer rows to a stored record. Returns None when the new rows do not
+    join up with it (a gap, or a split that restated the closes): reload in full."""
+    if not cur or not cur.get("c"):
+        return None
+    by_day = {r[0]: r for r in rows}
+    joint = by_day.get(cur["end"])
+    if not joint or abs(joint[1] / cur["c"][-1] - 1) > 0.005:
+        return None
+    new = [r for r in rows if r[0] > cur["end"]]
+    if not new:
+        return cur
+    return {"end": new[-1][0], "c": (cur["c"] + [r[1] for r in new])[-KEEP_CLOSES:],
+            "v": (cur.get("v", []) + [r[2] for r in new])[-KEEP_VOLUMES:]}
+
+
+def breadth(records: dict[str, dict], dates: list[str] | None = None) -> dict | None:
+    """Daily counts over the last sessions, oldest first:
+    above50  % of stocks above their own 50-day average
+    lows     % of stocks at a new 252-day closing low
+    upvol    % of volume in stocks that rose that day (last sessions only)
+    Only stocks whose history ends on the latest session are counted."""
+    ends = [r["end"] for r in records.values() if r.get("c")]
+    if not ends:
+        return None
+    end = max(ends)
+    live = [r for r in records.values() if r.get("end") == end and len(r["c"]) >= 50]
+    if len(live) < MIN_STOCKS:
+        return None
+    out = {"end": end, "stocks": len(live), "above50": [], "lows": [], "upvol": []}
+    for k in range(SERIES_DAYS - 1, -1, -1):              # k sessions back from the latest
+        above = n50 = low = nlow = 0
+        up = down = 0.0
+        for r in live:
+            c = r["c"]
+            i = len(c) - 1 - k                             # index of that session
+            if i >= 49:
+                n50 += 1
+                above += c[i] > sum(c[i - 49:i + 1]) / 50
+            if i >= 252:
+                nlow += 1
+                low += c[i] <= min(c[i - 252:i])
+            v = r.get("v") or []
+            j = len(v) - 1 - k
+            if j >= 0 and i >= 1 and v[j] > 0:
+                if c[i] > c[i - 1]:
+                    up += v[j] * c[i]                      # dollar volume, so share price does not skew it
+                elif c[i] < c[i - 1]:
+                    down += v[j] * c[i]
+        out["above50"].append(round(100 * above / n50, 1) if n50 >= MIN_STOCKS else None)
+        out["lows"].append(round(100 * low / nlow, 1) if nlow >= MIN_STOCKS else None)
+        out["upvol"].append(round(100 * up / (up + down), 1) if up + down > 0 else None)
+    if dates:
+        d = [x for x in dates if x <= end][-SERIES_DAYS:]
+        out["dates"] = [None] * (SERIES_DAYS - len(d)) + d
+    return out
+
+
+# ---- scoring ------------------------------------------------------------------
+def _vals(series: dict[str, float] | None, n: int) -> list[float]:
+    return [series[d] for d in sorted(series)[-n:]] if series else []
+
+
+def _last(xs):
+    ys = [x for x in xs if x is not None]
+    return ys[-1] if ys else None
+
+
+def _sig(key, score, reading, detail=""):
+    return {"key": key, "score": score, "reading": reading, "detail": detail}
+
+
+def _na(key, why):
+    return {"key": key, "score": None, "reading": why, "detail": ""}
+
+
+def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict[str, float] | None,
+          hy: dict[str, float] | None, br: dict | None, leaders: dict[str, list[float]] | None,
+          manual: dict | None, est_up: float | None, today: str) -> dict:
+    """One reading from the data in hand. Signs with no data are left out of
+    the total and listed as not measured, so the reading never pretends."""
+    s = _vals(spx, 60)
+    dist = s[-1] / min(s) - 1 if len(s) >= 20 else None    # how far the index sits above its 60-session low
+    near = dist is not None and dist <= 0.03
+    sig = {}
+
+    v30, v60 = _vals(vix, 30), _vals(vix, 60)
+    if len(v60) >= 20:
+        peak30, peak60, cur = max(v30), max(v60), v60[-1]
+        sig["vixSpike"] = _sig("vixSpike", 1 if peak30 >= 35 else 0.5 if peak30 >= 28 else 0,
+                               f"30-session peak {peak30:.1f}", f"Now {cur:.1f}")
+        if dist is None:
+            sig["vixDiv"] = _na("vixDiv", "Waiting for index data")
+        else:
+            calm = peak60 >= 28 and cur <= 0.8 * peak60
+            sig["vixDiv"] = _sig("vixDiv", 1 if calm and near else 0.5 if calm and dist <= 0.06 else 0,
+                                 f"VIX {cur:.1f} vs {peak60:.1f} peak", f"Index {dist * 100:.1f}% above its 60-session low")
+    else:
+        sig["vixSpike"], sig["vixDiv"] = _na("vixSpike", "Waiting for VIX data"), _na("vixDiv", "Waiting for VIX data")
+
+    for key, hi, mid, fmt in (("aaii", 50, 42, "{:.1f}% bears"), ("putCall", 1.10, 0.95, "{:.2f}")):
+        m = (manual or {}).get(key) or {}
+        if m.get("value") is None or not m.get("date"):
+            sig[key] = _na(key, "Not entered")
+        elif _days(m["date"], today) > MANUAL[key]["maxAgeDays"]:
+            sig[key] = _na(key, f"Out of date ({m['date']})")
+        else:
+            x = m["value"]
+            sig[key] = _sig(key, 1 if x >= hi else 0.5 if x >= mid else 0, fmt.format(x), f"Entered {m['date']}")
+
+    if br:
+        a50 = [x for x in br["above50"][-20:] if x is not None]
+        if a50:
+            low20 = min(a50)
+            sig["washout"] = _sig("washout", 1 if low20 <= 20 else 0.5 if low20 <= 30 else 0,
+                                  f"{a50[-1]:.0f}% above 50-day", f"20-session low {low20:.0f}%")
+        lows = [x for x in br["lows"] if x is not None]
+        if len(lows) >= 20 and dist is not None:
+            peak, cur = max(lows), lows[-1]
+            since = len(lows) - 1 - max(i for i, x in enumerate(lows) if x == peak)
+            real = peak >= 5 and since >= 5                 # a real wave of new lows, at least a week ago
+            sig["lowsDiv"] = _sig("lowsDiv", 1 if real and near and cur <= 0.5 * peak else
+                                  0.5 if real and near and cur <= 0.75 * peak else 0,
+                                  f"{cur:.1f}% at new lows", f"Peak {peak:.1f}%, {since} sessions ago")
+        uv = [x for x in br["upvol"][-10:] if x is not None]
+        if uv:
+            best = max(uv)
+            sig["thrust"] = _sig("thrust", 1 if best >= 90 else 0.5 if best >= 80 else 0,
+                                 f"Best of 10 sessions {best:.0f}%", f"Latest {uv[-1]:.0f}%")
+    for key in ("washout", "lowsDiv", "thrust"):
+        sig.setdefault(key, _na(key, "Building breadth data"))
+
+    for key, series, drop, band, unit in (("ust2", ust2, 0.25, None, "%"), ("credit", hy, 0.20, 0.03, "%")):
+        x = _vals(series, 60)
+        if len(x) < 20:
+            sig[key] = _na(key, "Waiting for data")
+            continue
+        n = 20 if key == "ust2" else 10
+        cur, avg, high = x[-1], sum(x[-n:]) / n, max(x)
+        if key == "ust2":
+            sc = 1 if cur < avg and cur <= high - drop else 0.5 if cur < avg else 0
+        else:
+            sc = 1 if cur < avg and cur <= high - drop else 0.5 if cur <= avg + band else 0
+        extra = " Above 5%: credit stress." if key == "credit" and cur >= 5 else ""
+        sig[key] = _sig(key, sc, f"{cur:.2f}{unit}", f"{n}-day average {avg:.2f}{unit}, 60-session high {high:.2f}{unit}.{extra}")
+
+    got = {name: c for name, c in (leaders or {}).items() if len(c) >= 21}
+    if len(got) >= 2:
+        above = [name for name, c in got.items() if c[-1] > sum(c[-21:-1]) / 20]
+        sig["leaders"] = _sig("leaders", 1 if len(above) == len(got) else 0.5 if above else 0,
+                              f"{len(above)} of {len(got)} above 20-day average",
+                              ("Above: " + ", ".join(above)) if above else "Neither has turned up")
+    else:
+        sig["leaders"] = _na("leaders", "Waiting for price history")
+
+    if est_up is None:
+        sig["estimates"] = _na("estimates", "Waiting for estimates")
+    else:
+        sig["estimates"] = _sig("estimates", 1 if est_up >= 55 else 0.5 if est_up >= 45 else 0,
+                                f"{est_up:.0f}% of companies revised up", "Current-year EPS estimate, last 30 days")
+
+    rows, total, weight = [], 0.0, 0
+    for key, group, name, w in SIGNALS:
+        r = {**sig[key], "group": group, "name": name, "weight": w, "rule": RULES[key]}
+        rows.append(r)
+        if r["score"] is not None:
+            total += w * r["score"]
+            weight += w
+    value = round(100 * total / weight) if weight else None
+    return {"score": value, "zone": zone(value) if value is not None else None, "coverage": weight,
+            "signals": rows, "asOf": max(spx) if spx else None,
+            "index": {"last": s[-1] if s else None, "low": min(s) if s else None,
+                      "abovePct": round(dist * 100, 2) if dist is not None else None}}
+
+
+def _days(a: str, b: str) -> int:
+    import datetime as dt
+    try:
+        return (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days
+    except ValueError:
+        return 10 ** 6
+
+
+def estimates_up(ests: list[dict]) -> float | None:
+    """% of companies whose current-year EPS estimate rose over 30 days."""
+    chg = [e["fy1"]["chg30"] for e in ests if e and e.get("fy1") and e["fy1"].get("chg30") is not None]
+    return round(100 * sum(1 for x in chg if x > 0) / len(chg), 1) if len(chg) >= MIN_STOCKS else None
