@@ -988,6 +988,8 @@ def test_social_sentiment_index(client):
     assert so.tally(["B"] * 40 + ["S"] * 20 + ["N"] * 3) == {"n": 63, "bull": 40, "bear": 20, "neither": 3, "index": 33}
     assert so.tally(["B"] * 10 + ["S"] * 5 + ["N"] * 50)["index"] is None          # too few took a side
     assert so.parse_labels('Here: ["B", "s", "x", "N"]', 4) == ["B", "S", "N", "N"]
+    assert so.parse_labels(["B", "S", "N"], 3) == ["B", "S", "N"]                  # the tool's answer arrives as a list
+    assert so.parse_labels('Post [1] is spam. Labels: ["B","N"]', 2) == ["B", "N"]
     with pytest.raises(so.SocialError):
         so.parse_labels('["B","S"]', 3)
     sm = so.summary([{"d": f"2026-12-{d:02d}", "index": v} for d, v in ((7, 10), (8, None), (9, -30), (10, -50))])
