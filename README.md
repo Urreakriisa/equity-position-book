@@ -159,6 +159,10 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   stored series and drawn dashed; a reconstruction leaves out earnings
   estimates, the hand-entered surveys and breadth older than its 60-session
   record, and never feeds the paper portfolios.
+- **Backtest:** what $1,000 following the stance would have become over the
+  last 30, 60, 90 and 120 sessions on each index, against buy and hold. It uses
+  the reconstructed readings, so it is approximate and built with hindsight;
+  the live paper portfolios are the real test.
 - **Public page:** `/barometer` shows the barometer alone with no sign-in, for
   sharing: the reading, both sets of signs, the hypothetical stance, the paper
   portfolios and the social index. It reads the public feed and shows nothing

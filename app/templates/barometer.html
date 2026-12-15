@@ -52,6 +52,11 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Close</th><th>Stance set</th><th class="num">Reading</th><th class="num">S&amp;P 500 portfolio</th><th class="num">Nasdaq-100 portfolio</th></tr></thead><tbody id="bookRows"></tbody></table></div>
     <p class="note">The stance follows the reading: Aggressive short under 20 (100% short), Conservative short 20 to 34 (50% short), Neutral 35 to 49 (cash), Conservative long 50 to 64 (50% long), Aggressive long at 65 or more (100% long). Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, dividends or interest are counted.</p>
   </section>
+  <section class="card" id="back" hidden>
+    <h2>Backtest: $1,000 following the stance</h2>
+    <div class="scroll"><table><thead><tr><th>Window</th><th>Index</th><th class="num">Following the stance</th><th class="num">Buy and hold</th><th class="num w">Worst drop</th></tr></thead><tbody id="backRows"></tbody></table></div>
+    <p class="note">A backtest, not a track record. Past stances come from readings reconstructed from stored data, which leave out a few signs that have no history. The rules were written after this selloff began, and the period holds one rally and one selloff. No trading costs, dividends or interest. The live paper portfolios above are the honest test.</p>
+  </section>
   <section class="card" id="social" hidden>
     <h2>Social sentiment index (X)</h2>
     <div class="k" id="socK"></div>
@@ -144,6 +149,12 @@ async function load(){
     const tb=$('bookRows');tb.replaceChildren();
     for(const r of bk.slice(-15).reverse()){const tr=el('tr');tr.append(el('td',null,day(r.date)),el('td',null,r.stance),el('td','num',r.reading),el('td','num',usd(r.portfolio)),el('td','num',usd(r.ndxPortfolio)));tb.append(tr)}
     $('book').hidden=false;
+  }
+  if((f.backtest||[]).length){
+    const tb=$('backRows'),p1=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%';tb.replaceChildren();
+    for(const w of f.backtest)for(const x of w.indexes){const tr=el('tr'),a=el('td',null,`${w.sessions} sessions`);a.append(el('span',null,'since '+day(w.since)));
+      tr.append(a,el('td',null,x.name),el('td','num '+(x.ret>=0?'up':'dn'),`${usd(x.value)} (${p1(x.ret)})`),el('td','num',`${usd(x.bench)} (${p1(x.benchRet)})`),el('td','num w',p1(x.drawdown)));tb.append(tr)}
+    $('back').hidden=false;
   }
   const s=f.social;
   if(s&&s.latest){

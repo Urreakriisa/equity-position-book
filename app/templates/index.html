@@ -373,6 +373,11 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div id="baroBk"></div>
     </section>
     <section class="panel">
+      <div class="ph"><h2>Backtest</h2><span class="mut" style="font-size:12px">$1,000 following the stance over past sessions; reconstructed, with hindsight</span></div>
+      <div class="scroll"><table id="baroBT"></table></div>
+      <div class="status" id="baroBTn"></div>
+    </section>
+    <section class="panel">
       <div class="ph"><h2>Social sentiment index (X)</h2><span class="mut" style="font-size:12px">Our own index; collecting, not scored yet</span></div>
       <div class="pb" id="baroSoc"></div>
     </section>
@@ -920,6 +925,17 @@ function baroSocial(X){
   h+=`<p class="baroP mut">A contrarian reading: extreme bearishness belongs with market lows, extreme bullishness with highs. It is not part of the barometer's score yet. An index we build ourselves has no history, so what counts as extreme is unknown until ${X.needed} sessions are in. Each session about ${X.sample} posts mentioning the market are sampled in ten takes of 50 from the open to the close and classed by a language model; only the counts are kept.</p>`;
   return h;
 }
+function baroBack(T){
+  if(!T||!T.length)return'<tbody><tr><td class="mut">Not enough history yet.</td></tr></tbody>';
+  const usd=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),pc=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%';
+  let h='<thead><tr><th style="text-align:left">Window</th><th style="text-align:left">Index</th><th>Following the stance</th><th>Buy and hold</th><th>Difference</th><th>Worst drop</th><th>Days long / cash / short</th></tr></thead><tbody>';
+  for(const w of T)for(const x of w.indexes){
+    const d=x.value-x.bench;
+    h+=`<tr><td style="text-align:left">${w.sessions} sessions<span class="mut" style="display:block;font-size:12px">since ${esc(w.since)}</span></td><td style="text-align:left">${esc(x.name)}</td>
+    <td class="num"><b>${usd(x.value)}</b> <span class="${x.ret>=0?'up':'dn'}">${pc(x.ret)}</span></td><td class="num">${usd(x.bench)} <span class="${x.benchRet>=0?'up':'dn'}">${pc(x.benchRet)}</span></td>
+    <td class="num ${d>=0?'up':'dn'}">${d>=0?'+':'−'}${usd(Math.abs(d))}</td><td class="num">${pc(x.drawdown)}</td><td class="num">${x.long} / ${x.cash} / ${x.short}</td></tr>`;}
+  return h+'</tbody>';
+}
 function rBaro(M){
   const B=S.baro;
   if(!B){$('baroS').textContent=S.baroErr||'Loading the barometer…';return;}
@@ -933,6 +949,8 @@ function rBaro(M){
   $('baroTop').innerHTML=baroTop(B);
   $('baroBk').innerHTML=baroBook(B,$('baroBk').clientWidth-32);
   $('baroSoc').innerHTML=baroSocial(B.social);
+  $('baroBT').innerHTML=baroBack(B.backtest);
+  $('baroBTn').textContent='A backtest, not a track record. Past stances come from readings reconstructed from stored data, which leave out earnings estimates, the AAII survey and older breadth. The rules were written this week, knowing how this selloff went, and the period holds one rally and one selloff. No trading costs, dividends or interest. The live paper portfolios above start on Dec 14 and are the honest test.';
   const run=$('baroSocRun');
   if(run)run.onclick=async()=>{run.disabled=true;$('baroSocMsg').textContent='Sampling and classifying; this takes about a minute…';
     try{const r=await fetch('/api/barometer/social/run',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||'failed');S.baro=j;rBaro(M);}

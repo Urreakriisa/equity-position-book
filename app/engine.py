@@ -580,6 +580,28 @@ class Engine:
             self._cache["trend"] = (key, back)
         return self._cache["trend"][1] + [{"d": h["d"], "score": h["score"], "side": h.get("side"), "cov": h.get("cov"), "est": False} for h in live]
 
+    def barometer_backtest(self, windows=(30, 60, 90, 120)) -> list[dict]:
+        """What following the stance would have turned $1,000 into over the last N sessions, on each index.
+        Past stances come from the reconstructed readings (see barometer_trend), so this is a backtest:
+        approximate, built with hindsight, and separate from the live paper portfolios."""
+        hist = []
+        for h in self.barometer_trend(n=130):
+            st = barometer.stance(h["score"], h.get("cov") or 0)
+            hist.append({"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"]})
+        out = []
+        for n in windows:
+            part = hist[-(n + 1):]
+            row = {"sessions": max(0, len(part) - 1), "asked": n, "since": part[0]["d"] if part else None, "indexes": []}
+            for code, name in barometer.BOOK_INDEXES:
+                b = barometer.book(part, self._index_closes(code))
+                days = [r["exp"] for r in b["rows"][:-1]]
+                row["indexes"].append({"code": code, "name": name, "value": b["value"], "ret": b["ret"], "bench": b["bench"], "benchRet": b["benchRet"],
+                                       "drawdown": b["drawdown"], "hit": b["hit"], "changes": b["changes"],
+                                       "long": sum(e > 0 for e in days), "short": sum(e < 0 for e in days), "cash": sum(e == 0 for e in days)})
+            if not out or row["sessions"] > out[-1]["sessions"]:          # a window longer than the history adds nothing new
+                out.append(row)
+        return out
+
     def barometer_now(self) -> dict:
         mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
         done = last_session()
@@ -627,6 +649,7 @@ class Engine:
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": (self.store.get("baro:hist") or {}).get("items") or [],
                 "trend": self.barometer_trend(),
+                "backtest": self.barometer_backtest(),
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
                 "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE},
                 "book": barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._spx_closes()),
@@ -669,6 +692,7 @@ class Engine:
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"]} for h in b["trend"]],
+                "backtest": b["backtest"],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
                            "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
                            "spxPortfolio": book[-1]["portfolio"] if book else None,
