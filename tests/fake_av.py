@@ -65,6 +65,10 @@ class FakeAV:
         rows = self._rows(sym)
         return [[r[0], r[4], 1_000_000 + 1000 * (sum(map(ord, sym)) % 50)] for r in (rows if full else rows[-100:])]
 
+    async def put_call(self, sym, date):
+        self.calls.append(("pc", date))
+        return 1.0 + (int(date[-2:]) % 7) / 10          # 1.0 to 1.6, by day of the month
+
     async def intraday(self, sym):
         self.calls.append(("intra", sym))
         out = []

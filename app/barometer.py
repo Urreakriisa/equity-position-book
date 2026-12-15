@@ -50,7 +50,7 @@ RULES = {
     "vixSpike": "VIX above 35 in the last 30 sessions; above 28 counts half.",
     "vixDiv": "Index within 3% of its 60-session low while the VIX stays at least 20% under its peak; within 6% counts half.",
     "aaii": "Bears at 50% or more; 42% counts half.",
-    "putCall": "1.10 or higher; 0.95 counts half.",
+    "putCall": "SPY put/call volume, 5-session average, in the top tenth of its past year; the top quarter counts half. (Hand-entered Cboe total: 1.10, or 0.95 for half.)",
     "washout": "Under 20% of S&P 500 stocks above their 50-day average in the last 20 sessions; under 30% counts half.",
     "lowsDiv": "Index near its low with half as many stocks at new lows as at the peak; three quarters counts half.",
     "ust2": "Below its 20-day average and 0.25 points under its 60-session high; below the average alone counts half.",
@@ -88,7 +88,7 @@ TOP_RULES = {
     "lowVol": "VIX under 13 in the last 10 sessions; under 15 counts half.",
     "volTurn": "Index within 2% of its one-year high while the VIX is 10% above its 20-day average; above the average alone counts half.",
     "bulls": "Bulls at 50% or more; 45% counts half.",
-    "putCallLow": "0.70 or lower; 0.80 counts half.",
+    "putCallLow": "SPY put/call volume, 5-session average, in the bottom tenth of its past year; the bottom quarter counts half. (Hand-entered Cboe total: 0.70, or 0.80 for half.)",
     "narrow": "Index within 2% of its high with under 55% of S&P 500 stocks above their 50-day average; under 65% counts half.",
     "lowsRise": "Index within 2% of its high with 3% of stocks at new one-year lows; 1.5% counts half.",
     "ust2Up": "Above its 20-day average and 0.25 points over its 60-session low; above the average alone counts half.",
@@ -228,7 +228,7 @@ def _na(key, why):
 
 def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict[str, float] | None,
           hy: dict[str, float] | None, br: dict | None, leaders: dict[str, list[float]] | None,
-          manual: dict | None, est_up: float | None, today: str) -> dict:
+          manual: dict | None, est_up: float | None, today: str, pc: dict[str, float] | None = None) -> dict:
     """One reading from the data in hand. Signs with no data are left out of
     the total and listed as not measured, so the reading never pretends."""
     s = _vals(spx, 60)
@@ -252,7 +252,11 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
     else:
         sig["vixSpike"], sig["vixDiv"] = _na("vixSpike", "Waiting for VIX data"), _na("vixDiv", "Waiting for VIX data")
 
+    auto = put_call(pc, max(spx) if spx else today)
     for key, hi, mid, fmt in (("aaii", 50, 42, "{:.1f}% bears"), ("putCall", 1.10, 0.95, "{:.2f}")):
+        if key == "putCall" and auto:
+            sig[key] = _sig(key, 1 if auto["pct"] >= 90 else 0.5 if auto["pct"] >= 75 else 0, auto["reading"], auto["detail"])
+            continue
         m = (manual or {}).get(key) or {}
         if m.get("value") is None or not m.get("date"):
             sig[key] = _na(key, "Not entered")
@@ -324,7 +328,7 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
                                 f"{est_up:.0f}% of companies revised up", "Current-year EPS estimate, last 30 days")
 
     value, weight, rows = _total(sig, SIGNALS, RULES)
-    top = score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today, drawdown)
+    top = score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today, drawdown, auto)
     # Which side speaks: the bottom signs during a selloff, the top signs otherwise.
     selloff = drawdown is not None and drawdown <= -CORRECTION
     side = "bottom" if selloff else "top"
@@ -356,7 +360,7 @@ def _total(sig: dict, signals: tuple, rules: dict) -> tuple:
     return (round(100 * total / weight) if weight else None), weight, rows
 
 
-def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawdown: float | None) -> dict:
+def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawdown: float | None, auto: dict | None = None) -> dict:
     """The mirror image: twelve signs that a rally is ending. 0 = none, 100 = all."""
     near = drawdown is not None and drawdown >= -NEAR_HIGH
     how_near = f"Index {abs(drawdown):.1f}% below its one-year high" if drawdown is not None else ""
@@ -372,6 +376,9 @@ def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawd
         sig["lowVol"], sig["volTurn"] = _na("lowVol", "Waiting for VIX data"), _na("volTurn", "Waiting for VIX data")
     for key, mkey, test, fmt in (("bulls", "aaiiBulls", lambda x: 1 if x >= 50 else 0.5 if x >= 45 else 0, "{:.1f}% bulls"),
                                  ("putCallLow", "putCall", lambda x: 1 if x <= 0.70 else 0.5 if x <= 0.80 else 0, "{:.2f}")):
+        if key == "putCallLow" and auto:
+            sig[key] = _sig(key, 1 if auto["pct"] <= 10 else 0.5 if auto["pct"] <= 25 else 0, auto["reading"], auto["detail"])
+            continue
         m = (manual or {}).get(mkey) or {}
         if m.get("value") is None or not m.get("date"):
             sig[key] = _na(key, "Not entered")
@@ -422,6 +429,24 @@ def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawd
     value, weight, rows = _total(sig, TOP_SIGNALS, TOP_RULES)
     return {"score": value, "zone": next(n for f, n in TOP_ZONES if value >= f) if value is not None else None,
             "coverage": weight, "signals": rows}
+
+
+PC_MIN, PC_STALE = 120, 6          # sessions of history needed for a percentile; days before the feed counts as stale
+
+
+def put_call(pc: dict[str, float] | None, asof: str) -> dict | None:
+    """The automatic put/call reading: the 5-session average of SPY's put/call volume ratio and where it
+    ranks among the 5-session averages of the past year (0 = lowest, 100 = highest). None when there is
+    too little history or the latest value is stale, so the hand-entered reading is used instead."""
+    days = sorted(d for d in (pc or {}) if d <= asof)[-250:]
+    if len(days) < PC_MIN or _days(days[-1], asof) > PC_STALE:
+        return None
+    v = [pc[d] for d in days]
+    avgs = [sum(v[i - 4:i + 1]) / 5 for i in range(4, len(v))]
+    cur = avgs[-1]
+    pct = round(100 * sum(a <= cur for a in avgs[:-1]) / (len(avgs) - 1))
+    return {"value": round(cur, 2), "pct": pct, "reading": f"{cur:.2f}, higher than {pct}% of the past year",
+            "detail": f"SPY put/call volume, 5-session average through {days[-1]}; latest session {v[-1]:.2f}."}
 
 
 def _days(a: str, b: str) -> int:

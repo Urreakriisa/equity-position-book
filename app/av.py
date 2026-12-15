@@ -318,6 +318,14 @@ class AlphaVantage:
         return parse_daily_cv(await self._call(True, function="TIME_SERIES_DAILY_ADJUSTED", symbol=symbol,
                                                outputsize="full" if full else "compact"))
 
+    async def put_call(self, symbol: str, date: str) -> float:
+        """Put/call volume ratio for the whole option chain on one session."""
+        data = await self._call(function="HISTORICAL_PUT_CALL_RATIO", symbol=symbol, date=date)
+        v = _f(data.get("put_call_ratio_full_chain"))
+        if v is None or v <= 0:
+            raise AVError(f"no put/call ratio for {symbol} on {date}")
+        return v
+
     async def intraday(self, symbol: str) -> list[list]:
         return parse_intraday(await self._call(True, function="TIME_SERIES_INTRADAY", symbol=symbol,
                                                interval="60min", outputsize="full", extended_hours="false"))

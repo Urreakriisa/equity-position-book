@@ -108,6 +108,13 @@ The side not being read is shown underneath for reference. The bottom signs:
 
 The exact thresholds are shown beside each sign and live in `app/barometer.py`.
 
+- **Put/call ratio:** read automatically: SPY's put/call volume ratio for each
+  session (`HISTORICAL_PUT_CALL_RATIO`), averaged over five sessions and ranked
+  against the 5-session averages of the past year. Top tenth counts toward a
+  low, bottom tenth toward a high. The first load fetches about 260 sessions;
+  after that one call a day. The value runs a session behind. The hand-entered
+  Cboe total is used only if this feed has too little history or is stale.
+  `/healthz` reports it as `pc`.
 - **Breadth data:** once a day after the close the app loads closes and volumes
   for every S&P 500 member (`TIME_SERIES_DAILY_ADJUSTED`): the whole history the
   first time (about ten minutes), then 100 sessions per stock, about 500

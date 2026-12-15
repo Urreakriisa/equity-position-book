@@ -28,7 +28,7 @@ WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
          "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
-         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)"}
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
 BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
@@ -67,6 +67,7 @@ class Engine:
         self._breadth_tried = 0.0
         self.social = None              # app.social.Social, set when both API keys are configured
         self._social_tried = 0.0
+        self._pc_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
         self._failed: dict[str, float] = {}
@@ -354,12 +355,53 @@ class Engine:
     async def market_source(self, code):
         return await fred.closes(code, years=1)
 
+    # ---- put/call ratio (SPY, from Alpha Vantage) ----------------------------
+    PC_SYMBOL, PC_KEEP = "SPY", 260
+
+    def pc_series(self) -> dict[str, float]:
+        return (self.store.get("baro:pc") or {}).get("c") or {}
+
+    def pc_missing(self) -> list[str]:
+        """Finished sessions of the past year with no stored ratio, newest first."""
+        have, done = self.pc_series(), last_session()
+        days = [d for d in sorted(self._spx_closes()) if d <= done][-self.PC_KEEP:]
+        return [d for d in reversed(days) if d not in have]
+
+    async def pc_pass(self, limit: int = 300) -> int:
+        """Load the ratios still missing (the whole year the first time, then one a day)."""
+        todo, got, feed = self.pc_missing()[:limit], 0, self.feeds.setdefault("pc", {})
+        if not todo or self.av is None:
+            return 0
+        series = dict(self.pc_series())
+        for i, day in enumerate(todo):
+            try:
+                series[day] = await self.av.put_call(self.PC_SYMBOL, day)
+                got, feed["ok"] = got + 1, time.time()
+            except Exception as e:
+                feed["failed"] = time.time()
+                if i == 0 or got == 0:
+                    log.warning("put/call %s: %s", day, e)
+                if i == 0 and len(todo) > 1 and got == 0:
+                    continue                    # the newest session is often not published yet: try the earlier ones
+                if got == 0:
+                    break                       # the endpoint itself is failing: stop rather than spend calls
+            if (i + 1) % 25 == 0:
+                await asyncio.to_thread(self.store.put, "baro:pc", {"c": dict(sorted(series.items())[-self.PC_KEEP:]), "at": time.time()})
+            await asyncio.sleep(self.breadth_pause)
+        if got:
+            await asyncio.to_thread(self.store.put, "baro:pc", {"c": dict(sorted(series.items())[-self.PC_KEEP:]), "at": time.time()})
+            await asyncio.to_thread(self.barometer_tick)
+        return got
+
     async def _breadth_loop(self):
         """Once a day after the close, reload closes and volumes for every S&P 500
         member and recount market breadth."""
         await asyncio.sleep(90)
         while True:
             try:
+                if time.time() - self._pc_tried > 3 * 3600 and self.pc_missing():
+                    self._pc_tried = time.time()
+                    await self.pc_pass()
                 if self.breadth_due():
                     await self.breadth_pass()
             except asyncio.CancelledError:
@@ -489,7 +531,7 @@ class Engine:
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
         return barometer.score(self._spx_closes(), mkt["VIX"], mkt["UST2"], mkt["HY"],
                                self.store.get("baro:breadth"), leaders, self.barometer_manual(),
-                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat())
+                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat(), self.pc_series())
 
     def barometer_tick(self) -> dict:
         """Recompute, keep one reading per session, and alert when the zone changes."""

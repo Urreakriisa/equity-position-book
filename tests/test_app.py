@@ -1033,3 +1033,34 @@ def test_social_sentiment_index(client):
     view = TestClient(client.app, follow_redirects=False)
     view.post("/login", data={"password": "view-pass"})
     assert view.post("/api/barometer/social/run").status_code == 403
+
+
+def test_put_call_feed(client):
+    """SPY put/call from the data feed, ranked against its own past year; the hand-entered reading is the fallback."""
+    import asyncio
+    import datetime as dt
+    from app import barometer as b
+    days = [(dt.date(2026, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(200)]
+    calm = {d: 1.0 + 0.01 * (i % 5) for i, d in enumerate(days)}
+    assert b.put_call({d: 1.0 for d in days[:50]}, days[49]) is None and b.put_call(calm, "2027-03-01") is None    # too short; stale
+    fear = {**calm, **{d: 1.6 for d in days[-5:]}}
+    hi = b.put_call(fear, days[-1])
+    assert hi["value"] == 1.6 and hi["pct"] == 100 and "higher than 100% of the past year" in hi["reading"]
+    lo = b.put_call({**calm, **{d: 0.7 for d in days[-5:]}}, days[-1])
+    assert lo["pct"] == 0
+    r = b.score(None, None, None, None, None, None, {"putCall": {"value": 0.5, "date": days[-1]}}, None, days[-1], fear)
+    by = {x["key"]: x for x in r["signals"]}
+    top = {x["key"]: x for x in r["top"]["signals"]}
+    assert by["putCall"]["score"] == 1 and top["putCallLow"]["score"] == 0 and "SPY" in by["putCall"]["detail"]     # the feed wins over the typed value
+    r2 = b.score(None, None, None, None, None, None, {"putCall": {"value": 0.5, "date": days[-1]}}, None, days[-1], None)
+    assert {x["key"]: x for x in r2["top"]["signals"]}["putCallLow"]["score"] == 1                                # no feed: the typed value is used
+
+    eng = client.engine
+    eng.breadth_pause = 0
+    asyncio.run(eng._fresh("idx", "SPX", 0, eng._load_index))
+    missing = eng.pc_missing()
+    assert missing and missing == sorted(missing, reverse=True) and len(missing) <= eng.PC_KEEP
+    got = asyncio.run(eng.pc_pass())
+    assert got == len(missing) and not eng.pc_missing() and eng.feed_status()["pc"] == "ok"
+    assert set(eng.pc_series()) == set(missing) and all(1.0 <= v <= 1.6 for v in eng.pc_series().values())
+    assert asyncio.run(eng.pc_pass()) == 0                                         # nothing left to load
