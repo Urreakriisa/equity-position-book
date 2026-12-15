@@ -28,7 +28,7 @@ WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
          "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
-         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio"}
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
 BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
@@ -68,6 +68,7 @@ class Engine:
         self.social = None              # app.social.Social, set when both API keys are configured
         self._social_tried = 0.0
         self._pc_tried = 0.0
+        self._aaii_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
         self._failed: dict[str, float] = {}
@@ -416,6 +417,8 @@ class Engine:
         await asyncio.sleep(150)
         while True:
             try:
+                if self.aaii_due():
+                    await self.aaii_pass()
                 if self.social_due():
                     await self.social_pass()
             except asyncio.CancelledError:
@@ -522,6 +525,32 @@ class Engine:
                 cur[key] = {"value": v, "date": today}
         self.store.put("baro:manual", {"values": cur})
         self.barometer_tick()
+
+    # ---- AAII survey, read automatically ------------------------------------
+    def aaii_due(self) -> bool:
+        """Look once a day while the stored survey is more than six days old (it is weekly, out on Thursdays)."""
+        if not (self.social and self.social.llm_key) or time.time() - self._aaii_tried < 20 * 3600:
+            return False
+        cur = self.barometer_manual().get("aaii") or {}
+        return not cur.get("date") or (now_ny().date() - dt.date.fromisoformat(cur["date"])).days > 6
+
+    async def aaii_pass(self) -> dict:
+        self._aaii_tried, today = time.time(), now_ny().date().isoformat()
+        feed = self.feeds.setdefault("aaii", {})
+        try:
+            got = await social.aaii_lookup(self.social.llm_key, self.social.model, today)
+        except Exception as e:
+            feed["failed"], feed["error"] = time.time(), str(e)[:200]
+            log.warning("AAII survey: %s", e)
+            raise
+        feed["ok"] = time.time()
+        cur = self.barometer_manual()
+        if (cur.get("aaii") or {}).get("date", "") < got["week"]:          # never replace a newer reading with an older one
+            for key, v in (("aaii", got["bearish"]), ("aaiiBulls", got["bullish"])):
+                cur[key] = {"value": v, "date": got["week"], "auto": True}
+            await asyncio.to_thread(self.store.put, "baro:manual", {"values": cur})
+            await asyncio.to_thread(self.barometer_tick)
+        return got
 
     def barometer_trend(self, n: int = 120) -> list[dict]:
         """The reading by session for the trend chart: readings recorded live, preceded by readings

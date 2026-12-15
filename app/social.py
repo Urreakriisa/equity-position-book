@@ -210,6 +210,49 @@ class Social:
         return {"d": day, "fetched": len(raw), **tally(labels), **halves(kept, labels, half), "takes": len(WINDOWS), "model": self.model}
 
 
+AAII_ASK = ("Find the most recent weekly AAII Investor Sentiment Survey results on aaii.com. Reply with only a JSON object, "
+            'no other text: {"week_ending": "YYYY-MM-DD", "bullish": number, "neutral": number, "bearish": number}. '
+            "The three numbers are percentages from the same week and must add up to about 100. Use the newest week you can find.")
+
+
+def parse_aaii(text: str, today: str) -> dict:
+    """The survey from the model's reply, checked: three shares that add to 100 for a week ending in the last 12 days."""
+    found = None
+    for m in re.findall(r"\{[^{}]*\}", text or "", re.S):
+        try:
+            j = json.loads(m)
+        except ValueError:
+            continue
+        if isinstance(j, dict) and {"week_ending", "bullish", "bearish"} <= set(j):
+            found = j
+    if not found:
+        raise SocialError("the survey lookup returned no result")
+    try:
+        week = dt.date.fromisoformat(str(found["week_ending"]))
+        bull, bear, neutral = float(found["bullish"]), float(found["bearish"]), float(found.get("neutral", 100 - float(found["bullish"]) - float(found["bearish"])))
+    except (TypeError, ValueError):
+        raise SocialError("the survey lookup returned unreadable values") from None
+    age = (dt.date.fromisoformat(today) - week).days
+    if not (0 <= age <= 12):
+        raise SocialError(f"the survey found is for the week ending {week}, not a current one")
+    if min(bull, bear, neutral) < 0 or not (99 <= bull + bear + neutral <= 101):
+        raise SocialError(f"the survey shares do not add to 100 ({bull}, {neutral}, {bear})")
+    return {"week": week.isoformat(), "bullish": round(bull, 1), "bearish": round(bear, 1), "neutral": round(neutral, 1)}
+
+
+async def aaii_lookup(llm_key: str, model: str, today: str) -> dict:
+    """The latest AAII survey, read by the language model with its web search limited to aaii.com."""
+    async with httpx.AsyncClient(timeout=120) as client:
+        r = await client.post(MESSAGES, headers={"x-api-key": llm_key, "anthropic-version": "2023-06-01"},
+                              json={"model": model or MODEL, "max_tokens": 1500,
+                                    "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3, "allowed_domains": ["aaii.com"]}],
+                                    "messages": [{"role": "user", "content": f"Today is {today}. {AAII_ASK}"}]})
+    if r.status_code != 200:
+        raise SocialError(f"survey lookup failed: HTTP {r.status_code} {_reason(r)}")
+    text = "".join(b.get("text", "") for b in r.json().get("content") or [] if b.get("type") == "text")
+    return parse_aaii(text, today)
+
+
 def _reason(r: httpx.Response) -> str:
     try:
         j = r.json()

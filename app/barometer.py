@@ -264,7 +264,7 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
             sig[key] = _na(key, f"Out of date ({m['date']})")
         else:
             x = m["value"]
-            sig[key] = _sig(key, 1 if x >= hi else 0.5 if x >= mid else 0, fmt.format(x), f"Entered {m['date']}")
+            sig[key] = _sig(key, 1 if x >= hi else 0.5 if x >= mid else 0, fmt.format(x), f"Week ending {m['date']}, read automatically" if m.get("auto") else f"Entered {m['date']}")
 
     if br:
         a50 = [x for x in br["above50"][-20:] if x is not None]
@@ -385,7 +385,7 @@ def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawd
         elif _days(m["date"], today) > MANUAL[mkey]["maxAgeDays"]:
             sig[key] = _na(key, f"Out of date ({m['date']})")
         else:
-            sig[key] = _sig(key, test(m["value"]), fmt.format(m["value"]), f"Entered {m['date']}")
+            sig[key] = _sig(key, test(m["value"]), fmt.format(m["value"]), f"Week ending {m['date']}, read automatically" if m.get("auto") else f"Entered {m['date']}")
     if br and drawdown is not None:
         a50, lows, uv = _last(br["above50"]), _last(br["lows"]), [x for x in br["upvol"][-10:] if x is not None]
         if a50 is not None:

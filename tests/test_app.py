@@ -1067,3 +1067,32 @@ def test_put_call_feed(client):
     assert got == len(missing) and not eng.pc_missing() and eng.feed_status()["pc"] == "ok"
     assert set(eng.pc_series()) == set(missing) and all(1.0 <= v <= 1.6 for v in eng.pc_series().values())
     assert asyncio.run(eng.pc_pass()) == 0                                         # nothing left to load
+
+
+def test_aaii_survey_is_read_automatically(client, monkeypatch):
+    import asyncio
+    from app import social as so
+    ok = so.parse_aaii('Here it is: {"week_ending": "2026-12-09", "bullish": 41.5, "neutral": 22.7, "bearish": 35.8}', "2026-12-15")
+    assert ok == {"week": "2026-12-09", "bullish": 41.5, "bearish": 35.8, "neutral": 22.7}
+    for bad in ('nothing found', '{"week_ending": "2026-10-01", "bullish": 40, "neutral": 25, "bearish": 35}',        # stale week
+                '{"week_ending": "2026-12-09", "bullish": 60, "neutral": 30, "bearish": 35}',                           # does not add to 100
+                '{"week_ending": "2026-12-20", "bullish": 40, "neutral": 25, "bearish": 35}'):                          # in the future
+        with pytest.raises(so.SocialError):
+            so.parse_aaii(bad, "2026-12-15")
+
+    eng = client.engine
+    assert not eng.aaii_due()                                   # no language-model key: nothing is looked up
+    eng.social = so.Social("", "llm-key")
+    assert eng.aaii_due()
+    today = eng_today = __import__("app.engine", fromlist=["now_ny"]).now_ny().date()
+    week = (today - __import__("datetime").timedelta(days=3)).isoformat()
+    async def fake(key, model, day):
+        return {"week": week, "bullish": 41.5, "bearish": 52.0, "neutral": 6.5}
+    monkeypatch.setattr(so, "aaii_lookup", fake)
+    asyncio.run(eng.aaii_pass())
+    m = eng.barometer_manual()
+    assert m["aaii"] == {"value": 52.0, "date": week, "auto": True} and m["aaiiBulls"]["value"] == 41.5 and not eng.aaii_due()
+    client.post("/login", data={"password": "view-pass"})
+    b = client.get("/api/barometer").json()
+    row = next(x for x in b["signals"] if x["key"] == "aaii")
+    assert row["score"] == 1 and row["reading"] == "52.0% bears" and "read automatically" in row["detail"] and eng.feed_status()["aaii"] == "ok"

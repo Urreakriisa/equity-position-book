@@ -115,6 +115,12 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   after that one call a day. The value runs a session behind. The hand-entered
   Cboe total is used only if this feed has too little history or is stale.
   `/healthz` reports it as `pc`.
+- **AAII survey:** read automatically. Once a day, while the stored survey is
+  more than six days old, the tracker asks the language model (Anthropic
+  Messages API with its web search tool limited to aaii.com) for the latest
+  weekly result, checks that the three shares add to 100 and that the week is
+  current, and stores bears and bulls. It needs `ANTHROPIC_API_KEY`; a typed
+  value still works as a correction. `/healthz` reports it as `aaii`.
 - **Breadth data:** once a day after the close the app loads closes and volumes
   for every S&P 500 member (`TIME_SERIES_DAILY_ADJUSTED`): the whole history the
   first time (about ten minutes), then 100 sessions per stock, about 500
