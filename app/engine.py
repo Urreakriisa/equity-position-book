@@ -445,13 +445,17 @@ class Engine:
         hist = (self.store.get("baro:hist") or {}).get("items") or []
         prev = next((h for h in reversed(hist) if h["d"] < b["asOf"]), None)
         same = hist[-1] if hist and hist[-1]["d"] == b["asOf"] else None
-        entry = {"d": b["asOf"], "score": b["score"], "zone": b["zone"], "cov": b["coverage"]}
+        st = b["stance"]
+        entry = {"d": b["asOf"], "score": b["score"], "zone": b["zone"], "cov": b["coverage"],
+                 "stance": st["name"], "exp": st["exposure"]}
         if same != entry:
             hist = [h for h in hist if h["d"] != b["asOf"]] + [entry]
             self.store.put("baro:hist", {"items": sorted(hist, key=lambda h: h["d"])[-400:]})
-        if prev and prev["zone"] != b["zone"] and b["coverage"] >= 60:
-            self._fire({"id": f'baro-{b["asOf"]}-{b["zone"]}', "kind": "barometer", "ticker": "MARKET",
-                        "day": b["asOf"], "zone": b["zone"], "was": prev["zone"], "score": b["score"], "at": time.time()})
+        # One alert when the hypothetical stance changes from the previous session's.
+        if prev and prev.get("stance") and prev["stance"] != st["name"] and b["coverage"] >= barometer.MIN_COVERAGE:
+            self._fire({"id": f'baro-{b["asOf"]}-{st["name"]}', "kind": "barometer", "ticker": "MARKET",
+                        "day": b["asOf"], "zone": b["zone"], "stance": st["name"], "was": prev["stance"],
+                        "score": b["score"], "at": time.time()})
         return b
 
     def barometer(self) -> dict:
@@ -465,6 +469,9 @@ class Engine:
                 "groups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": (self.store.get("baro:hist") or {}).get("items") or [],
+                "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
+                "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE},
+                "book": barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._spx_closes()),
                 "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
                             "loaded": loaded, "series": series},
                 "feeds": {k: self.feed_status()[k] for k in ("fs", "bd", "idx", "etf")}}

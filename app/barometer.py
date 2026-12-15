@@ -18,6 +18,13 @@ SERIES_DAYS = 60
 MIN_STOCKS = 50            # fewer than this and the breadth counts are not shown
 
 ZONES = ((65, "Confirmed"), (35, "Forming"), (0, "Too early"))
+# A hypothetical stance for each reading: the share of a paper portfolio held
+# long (+) or short (-) in the S&P 500. It applies only during a selloff.
+STANCES = ((65, "Aggressive long", 1.0), (50, "Conservative long", 0.5), (35, "Neutral", 0.0),
+           (20, "Conservative short", -0.5), (0, "Aggressive short", -1.0))
+CORRECTION = 5.0           # a selloff: the index at least this many % below its one-year high
+MIN_COVERAGE = 60          # % of the weights that must be measured before a stance is taken
+BOOK_START = 1000.0
 GROUPS = (("capitulation", "Capitulation", "Sellers are exhausted"),
           ("internals", "Internals", "Fewer stocks are falling"),
           ("rates", "Rates and credit", "The pressure eases"),
@@ -55,6 +62,48 @@ MANUAL = {"aaii": {"label": "AAII bearish %", "min": 0, "max": 100, "maxAgeDays"
 
 def zone(score: float) -> str:
     return next(name for floor, name in ZONES if score >= floor)
+
+
+def stance(score: float | None, coverage: float, drawdown: float | None) -> dict:
+    """The hypothetical stance for a reading. Outside a selloff the barometer has
+    nothing to say (its signs fade as the market recovers), so the stance is neutral."""
+    if score is None or coverage < MIN_COVERAGE:
+        return {"name": "No stance", "exposure": 0.0, "why": f"Fewer than {MIN_COVERAGE}% of the weights are measured."}
+    if drawdown is None or drawdown > -CORRECTION:
+        return {"name": "Neutral", "exposure": 0.0,
+                "why": f"No selloff under way: the index is within {CORRECTION:g}% of its one-year high."}
+    name, exp = next((n, e) for floor, n, e in STANCES if score >= floor)
+    return {"name": name, "exposure": exp, "why": f"Reading of {score:g} during a selloff."}
+
+
+def book(history: list[dict], spx: dict[str, float] | None, start: float = BOOK_START) -> dict:
+    """The paper portfolio: each session it earns the S&P 500's move times the
+    exposure set at the previous close. No costs, no interest, no dividends."""
+    rows = [h for h in sorted(history, key=lambda h: h["d"]) if h.get("exp") is not None and (spx or {}).get(h["d"])]
+    out, value, bench, peak, worst = [], start, start, start, 0.0
+    right = wrong = changes = 0
+    for i, h in enumerate(rows):
+        px, chg = spx[h["d"]], None
+        if i:
+            prev = rows[i - 1]
+            chg = px / spx[prev["d"]] - 1
+            value *= 1 + prev["exp"] * chg
+            bench *= 1 + chg
+            if prev["exp"] and chg:
+                right += (prev["exp"] > 0) == (chg > 0)
+                wrong += (prev["exp"] > 0) != (chg > 0)
+            changes += h.get("stance") != prev.get("stance")
+        peak = max(peak, value)
+        worst = min(worst, value / peak - 1)
+        out.append({"d": h["d"], "stance": h.get("stance"), "exp": h["exp"], "score": h.get("score"), "spx": px,
+                    "chg": round(chg * 100, 2) if chg is not None else None,
+                    "value": round(value, 2), "bench": round(bench, 2)})
+    return {"start": start, "since": rows[0]["d"] if rows else None, "sessions": max(0, len(rows) - 1),
+            "value": round(value, 2), "bench": round(bench, 2),
+            "ret": round((value / start - 1) * 100, 2), "benchRet": round((bench / start - 1) * 100, 2),
+            "changes": changes, "right": right, "wrong": wrong,
+            "hit": round(100 * right / (right + wrong)) if right + wrong else None,
+            "drawdown": round(worst * 100, 2), "rows": out[-250:]}
 
 
 # ---- breadth: one compact record per stock ----------------------------------
@@ -146,6 +195,8 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
     """One reading from the data in hand. Signs with no data are left out of
     the total and listed as not measured, so the reading never pretends."""
     s = _vals(spx, 60)
+    year = _vals(spx, 250)
+    drawdown = round((year[-1] / max(year) - 1) * 100, 2) if len(year) >= 20 else None   # % below the one-year high
     dist = s[-1] / min(s) - 1 if len(s) >= 20 else None    # how far the index sits above its 60-session low
     near = dist is not None and dist <= 0.03
     sig = {}
@@ -235,8 +286,10 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
     value = round(100 * total / weight) if weight else None
     return {"score": value, "zone": zone(value) if value is not None else None, "coverage": weight,
             "signals": rows, "asOf": max(spx) if spx else None,
+            "stance": stance(value, weight, drawdown),
             "index": {"last": s[-1] if s else None, "low": min(s) if s else None,
-                      "abovePct": round(dist * 100, 2) if dist is not None else None}}
+                      "abovePct": round(dist * 100, 2) if dist is not None else None,
+                      "high": max(year) if year else None, "drawdown": drawdown}}
 
 
 def _days(a: str, b: str) -> int:

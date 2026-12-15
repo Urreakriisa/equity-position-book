@@ -834,6 +834,22 @@ def test_barometer_scoring():
     assert by["ust2"]["score"] == 1 and by["credit"]["score"] == 1 and by["leaders"]["score"] == 0.5 and by["estimates"]["score"] == 1
     assert by["thrust"]["score"] == 1 and by["washout"]["score"] == 0 and r["coverage"] == 93
     assert [b.zone(x) for x in (0, 34, 35, 64, 65, 100)] == ["Too early"] * 2 + ["Forming"] * 2 + ["Confirmed"] * 2
+    # the hypothetical stance: by reading, only in a selloff, and only with enough of the weights measured
+    names = [b.stance(x, 100, -10.0)["name"] for x in (0, 19, 20, 34, 35, 49, 50, 64, 65, 100)]
+    assert names == ["Aggressive short"] * 2 + ["Conservative short"] * 2 + ["Neutral"] * 2 + ["Conservative long"] * 2 + ["Aggressive long"] * 2
+    assert b.stance(10, 100, -3.0) == {"name": "Neutral", "exposure": 0.0, "why": "No selloff under way: the index is within 5% of its one-year high."}
+    assert b.stance(80, 59, -10.0)["name"] == "No stance" and b.stance(None, 0, None)["exposure"] == 0.0 and b.stance(80, 60, -5.0)["exposure"] == 1.0
+    assert r["stance"]["name"] == "No stance" or r["index"]["drawdown"] is not None
+    # the paper portfolio: yesterday's exposure times today's index move, against buy and hold
+    px = {"d1": 100.0, "d2": 110.0, "d3": 99.0, "d4": 99.0, "d5": 108.9}
+    hist = [{"d": "d1", "stance": "Aggressive long", "exp": 1.0, "score": 70}, {"d": "d2", "stance": "Conservative short", "exp": -0.5, "score": 25},
+            {"d": "d3", "stance": "Neutral", "exp": 0.0, "score": 40}, {"d": "d4", "stance": "Conservative short", "exp": -0.5, "score": 30},
+            {"d": "d5", "stance": "Neutral", "exp": 0.0, "score": 40}, {"d": "d0", "score": 5}, {"d": "dX", "stance": "Neutral", "exp": 0.0}]
+    bk = b.book(hist, px)
+    assert [x["value"] for x in bk["rows"]] == [1000.0, 1100.0, 1155.0, 1155.0, 1097.25] and bk["bench"] == 1089.0
+    assert abs(bk["ret"] - 9.725) < 0.006 and bk["benchRet"] == 8.9 and (bk["right"], bk["wrong"], bk["hit"]) == (2, 1, 67) and bk["changes"] == 4
+    assert bk["since"] == "d1" and bk["sessions"] == 4 and bk["drawdown"] == -5.0 and bk["rows"][2]["chg"] == -10.0
+    assert b.book([], px)["value"] == 1000.0 and b.book(hist, None)["since"] is None
     empty = b.score(None, None, None, None, None, None, None, None, days[-1])
     assert empty["score"] is None and empty["zone"] is None and empty["coverage"] == 0
     assert b.estimates_up([{"fy1": {"chg30": 0.01}}] * 30 + [{"fy1": {"chg30": -0.01}}] * 30) == 50.0 and b.estimates_up([]) is None
@@ -869,7 +885,11 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert len(b["breadth"]["series"]["above50"]) == 60 and b["breadth"]["series"]["dates"][-1] == days[-1]
     assert b["score"] is not None and b["coverage"] == 80 and by["vixSpike"]["score"] == 1 and by["washout"]["score"] is not None
     assert by["aaii"]["reading"] == "Not entered" and by["estimates"]["score"] is None and by["leaders"]["score"] is not None
-    assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["score"], "zone": b["zone"], "cov": 80}]
+    assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["score"], "zone": b["zone"], "cov": 80,
+                                                       "stance": b["stance"]["name"], "exp": b["stance"]["exposure"]}]
+    assert b["stance"]["name"] in [x["name"] for x in b["stances"]] and [x["exposure"] for x in b["stances"]] == [-1.0, -0.5, 0.0, 0.5, 1.0]
+    assert b["book"]["since"] == days[-1] and b["book"]["value"] == 1000.0 and b["book"]["sessions"] == 0 and len(b["book"]["rows"]) == 1
+    assert b["stanceRules"] == {"correction": 5.0, "minCoverage": 60}
     assert client.get("/healthz").json()["feeds"]["bd"] == "ok" and client.get("/healthz").json()["feeds"]["fs"] == "ok"
 
     # hand-entered readings: edit access only, validated, clearable
@@ -883,16 +903,23 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert b2["manual"]["aaii"]["value"] == 51 and b2["manual"]["aaii"]["date"] and len(b2["history"]) == 1
     assert put({"aaii": ""}).json()["coverage"] == 87
 
-    # one alert when the reading moves into a new zone
+    # one alert when the hypothetical stance changes from the previous session's
     sent = []
     monkeypatch.setattr(client.app.state.push, "send", lambda title, body, tag: sent.append((title, body, tag)))
     now = client.get("/api/barometer").json()
-    other = next(z["name"] for z in now["zones"] if z["name"] != now["zone"])
-    eng.store.put("baro:hist", {"items": [{"d": "2026-01-02", "score": 1, "zone": other, "cov": 90}]})
+    other = next(x for x in now["stances"] if x["name"] != now["stance"]["name"] and x["exposure"])
+    spx_days = sorted(eng._spx_closes())
+    eng.store.put("baro:hist", {"items": [{"d": spx_days[-3], "score": 1, "zone": "Too early", "cov": 90, "stance": other["name"], "exp": other["exposure"]}]})
     eng.barometer_tick()
     eng.barometer_tick()
-    assert len(sent) == 1 and now["zone"] in sent[0][0] and other in sent[0][1] and sent[0][2] == f'baro-{days[-1]}-{now["zone"]}'
-    assert [h["d"] for h in eng.store.get("baro:hist")["items"]] == ["2026-01-02", days[-1]]
+    assert len(sent) == 1 and now["stance"]["name"] in sent[0][0] and other["name"] in sent[0][1]
+    assert sent[0][2] == f'baro-{days[-1]}-{now["stance"]["name"]}'
+    assert [h["d"] for h in eng.store.get("baro:hist")["items"]] == [spx_days[-3], days[-1]]
+    # the paper portfolio earned the index's move times the earlier exposure
+    bk, px = client.get("/api/barometer").json()["book"], eng._spx_closes()
+    move = px[days[-1]] / px[spx_days[-3]] - 1
+    assert bk["since"] == spx_days[-3] and bk["sessions"] == 1 and abs(bk["value"] - 1000 * (1 + other["exposure"] * move)) < 0.011
+    assert abs(bk["bench"] - 1000 * (1 + move)) < 0.011 and bk["right"] + bk["wrong"] == 1 and bk["changes"] == 1
     st = client.get("/api/state").json()
     assert not any(e.get("kind") == "barometer" for e in st["alertEvents"])
     page = client.get("/").text

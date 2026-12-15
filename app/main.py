@@ -60,8 +60,8 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
 
     def notify(e: dict) -> None:
         if e.get("kind") == "barometer":
-            push.send(f'Market barometer: {e["zone"]} ({e["score"]}/100)',
-                      f'Moved from "{e["was"]}" to "{e["zone"]}" at the {e["day"]} close.', e["id"])
+            push.send(f'Market barometer: {e["stance"]} ({e["score"]}/100)',
+                      f'Hypothetical stance moved from "{e["was"]}" to "{e["stance"]}" at the {e["day"]} close. Zone: {e["zone"]}.', e["id"])
             return
         where = " (watchlist)" if e.get("watch") else ""
         if e.get("kind") == "price":

@@ -192,6 +192,9 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
 .baroG{flex:0 1 300px;min-width:220px} .baroN{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:8px}
 .baroV{font-size:54px;font-weight:600;letter-spacing:-.03em;line-height:1}
 .baroP{margin:0;font-size:13.5px;max-width:60ch}
+.baroK{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));border-bottom:1px solid var(--line)} .baroK>div{padding:14px 16px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;min-width:0}
+.baroK .v{font-size:22px;font-weight:600;margin-top:6px;letter-spacing:-.02em} .baroK .s{font-size:12.5px;margin-top:3px}
+#baroBT td,#baroBT th{padding-inline:10px}
 #baroT td{white-space:normal;vertical-align:top} #baroT tr.sub td{background:var(--sunk);font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);text-align:left}
 #baroT .baroS{text-align:left;min-width:190px} #baroT .baroS b{display:block;font-weight:600} #baroT .baroS span,#baroT .baroR span+span{display:block;font-size:12px;color:var(--muted);margin-top:2px}
 #baroT .baroR{min-width:150px} #baroT .baroR .num{font-size:13px}
@@ -364,6 +367,10 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div class="ph"><h2>Market bottom barometer</h2><span class="mut" style="font-size:12px">Eleven signs that a selloff is ending, scored at each close. Not investment advice</span></div>
       <div class="status" id="baroS">The barometer loads when you open this tab.</div>
       <div class="baro" id="baroTop"></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h2>Hypothetical stance and $1,000 paper portfolio</h2><span class="mut" style="font-size:12px">A test of the barometer's calls, not a recommendation</span></div>
+      <div id="baroBk"></div>
     </section>
     <section class="panel">
       <div class="ph"><h2>The signs</h2><span class="mut" style="font-size:12px">Met counts in full, Partly counts half, weighted</span></div>
@@ -841,6 +848,7 @@ function baroTop(B){
   return`<div class="baroG">${baroGauge(B.score,B.zones)}</div>
   <div class="baroN"><div class="num baroV">${B.score==null?'—':B.score}<span class="mut" style="font-size:18px"> / 100</span></div>
   <div><span class="chip ${tone}" style="font-size:13px;padding:3px 9px;font-family:var(--sans);font-weight:700">${esc(B.zone||'Waiting for data')}</span></div>
+  <p class="baroP">Hypothetical stance: <b>${esc((B.stance||{}).name||'—')}</b> (${esc(baroExp((B.stance||{}).exposure))}).</p>
   <p class="baroP">${met} of ${B.signals.length} signs met, ${part} partly${na?`, ${na} not measured`:''}.${next&&B.score!=null?` ${next.from-B.score} points to &ldquo;${esc(next.name)}&rdquo;.`:''}</p>
   <p class="baroP mut">${ix.last?`S&amp;P 500 ${ix.last.toLocaleString('en-US',{maximumFractionDigits:0})}, ${ix.abovePct.toFixed(1)}% above its 60-session low of ${ix.low.toLocaleString('en-US',{maximumFractionDigits:0})}. `:''}${B.asOf?`Close of ${esc(B.asOf)}.`:''}${B.coverage<100&&B.score!=null?` Scored on ${B.coverage}% of the weights.`:''}</p></div>`;
 }
@@ -854,6 +862,27 @@ function baroTable(B){
   }
   return h+'</tbody>';
 }
+function baroStanceTone(e){return e>0?'up':e<0?'dn':'';}
+function baroExp(e){return e?`${Math.abs(e*100)}% ${e>0?'long':'short'} the S&P 500`:'in cash';}
+function baroBook(B,width){
+  const K=B.book||{},st=B.stance||{},usd=v=>v==null?'—':'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+'%';
+  let h=`<div class="baroK"><div><h2>Stance now</h2><div class="v"><span class="chip ${baroStanceTone(st.exposure)}" style="font-size:14px;padding:3px 9px;font-family:var(--sans);font-weight:700">${esc(st.name||'—')}</span></div><div class="s mut">${esc(baroExp(st.exposure).replace(/^./,c=>c.toUpperCase()))}. ${esc(st.why||'')}</div></div>`;
+  h+=`<div><h2>Paper portfolio</h2><div class="v num">${K.since?usd(K.value):usd(K.start)}</div><div class="s ${cls(K.ret)}">${K.since?sg(K.ret)+' since '+esc(K.since):'Starts at the first close with a stance'}</div></div>`;
+  h+=`<div><h2>Buy and hold S&amp;P 500</h2><div class="v num">${K.since?usd(K.bench):'—'}</div><div class="s ${cls(K.benchRet)}">${K.since?sg(K.benchRet)+', the same $'+K.start.toLocaleString('en-US'):'&nbsp;'}</div></div>`;
+  h+=`<div><h2>Calls that paid</h2><div class="v num">${K.hit==null?'—':K.hit+'%'}</div><div class="s mut">${K.right+K.wrong?`${K.right} of ${K.right+K.wrong} sessions with a position`:'No sessions with a position yet'}${K.changes?`; ${K.changes} stance change${K.changes>1?'s':''}`:''}</div></div></div>`;
+  const rows=(K.rows||[]).slice(-10).reverse();
+  if((K.rows||[]).length>=2){
+    const R=K.rows,W=Math.max(280,Math.min(820,Math.round(width||680))),H=W<420?150:180,L=46,Rt=8,T=10,Bm=22,all=R.flatMap(r=>[r.value,r.bench]),lo=Math.min(...all),hi=Math.max(...all),pad=(hi-lo)*0.1||5,y=v=>T+(H-T-Bm)*(1-(v-(lo-pad))/((hi+pad)-(lo-pad))),x=i=>L+(W-L-Rt)*i/(R.length-1),ln=(k,col,dash)=>`<polyline fill="none" stroke="var(${col})" stroke-width="2" ${dash?'stroke-dasharray="5 4"':''} stroke-linejoin="round" points="${R.map((r,i)=>x(i).toFixed(1)+','+y(r[k]).toFixed(1)).join(' ')}"/>`;
+    let g='';for(const v of [lo,K.start,hi].filter((v,i,a)=>a.indexOf(v)===i))g+=`<line x1="${L}" x2="${W-Rt}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" stroke="var(--line)"/><text x="${L-5}" y="${(y(v)+3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${Math.round(v)}</text>`;
+    g+=ln('bench','--bench',true)+ln('value','--accent',false)+`<text x="${L}" y="${H-5}" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${esc(R[0].d)}</text><text x="${W-Rt}" y="${H-5}" text-anchor="end" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${esc(R[R.length-1].d)}</text>`;
+    h+=`<div class="pb" style="padding-bottom:4px"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Paper portfolio ${usd(K.value)} against buy and hold ${usd(K.bench)}, from ${esc(R[0].d)} to ${esc(R[R.length-1].d)}" style="max-width:100%;height:auto;display:block">${g}</svg><div class="mut" style="font-size:12px;margin-top:4px"><span style="display:inline-block;width:18px;border-top:2px solid var(--accent);vertical-align:middle"></span> Paper portfolio &nbsp; <span style="display:inline-block;width:18px;border-top:2px dashed var(--bench);vertical-align:middle"></span> Buy and hold S&amp;P 500</div></div>`;
+  }
+  h+=`<div class="scroll"><table id="baroBT"><thead><tr><th style="text-align:left">Close</th><th style="text-align:left">Stance set</th><th>Reading</th><th>S&amp;P 500</th><th>Day</th><th>Portfolio</th><th>Buy and hold</th></tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td class="num" style="text-align:left">${esc(r.d)}</td><td style="text-align:left">${esc(r.stance||'—')}</td><td class="num">${r.score??'—'}</td><td class="num">${nf(r.spx,0)}</td><td class="num ${cls(r.chg)}">${r.chg==null?'—':sg(r.chg)}</td><td class="num">${usd(r.value)}</td><td class="num">${usd(r.bench)}</td></tr>`).join(''):'<tr><td class="empty" colspan="7">The first row appears at the first close with a stance.</td></tr>'}</tbody></table></div>`;
+  const rules=(B.stances||[]).slice().reverse().map((s,i,a)=>`${esc(s.name)} at ${s.from}${i?'–'+(a[i-1].from-1):' or more'} (${esc(baroExp(s.exposure))})`).join('; ');
+  const sr=B.stanceRules||{};
+  h+=`<p class="note" style="margin:0;padding:12px 16px">Hypothetical, for testing the barometer, not a recommendation to trade. The stance follows the reading: ${rules}. It applies only during a selloff, with the S&amp;P 500 at least ${sr.correction}% below its one-year high; otherwise it is Neutral, and it is withheld until ${sr.minCoverage}% of the weights are measured. Each session the portfolio earns the index's move times the exposure set at the previous close. No trading costs, borrowing costs, dividends or interest on cash are counted, and a real trade would fill at the next open, not at the close.</p>`;
+  return h;
+}
 function rBaro(M){
   const B=S.baro;
   if(!B){$('baroS').textContent=S.baroErr||'Loading the barometer…';return;}
@@ -865,11 +894,12 @@ function rBaro(M){
     s+=' Volatility, the two-year yield and credit spreads come from FRED and run a session behind.';}
   $('baroS').textContent=s;
   $('baroTop').innerHTML=baroTop(B);
+  $('baroBk').innerHTML=baroBook(B,$('baroBk').clientWidth-32);
   $('baroT').innerHTML=baroTable(B);
   $('baroH').innerHTML=baroLine(B.history||[],B.zones,$('baroH').clientWidth-32);
   const m=B.manual||{},fld=(k,step,hint)=>{const x=m[k]||{};return`<label>${esc(x.label)}<span>${hint}${x.date?` Last entered ${esc(x.date)}.`:''}</span><input type="number" inputmode="decimal" step="${step}" min="${x.min}" max="${x.max}" id="baro_${k}" value="${x.value??''}" ${S.canWrite?'':'disabled'} autocomplete="off"></label>`};
   if(!document.activeElement?.id?.startsWith('baro_'))$('baroM').innerHTML=`<form class="baroF" id="baroF">${fld('aaii','0.1','Published Thursdays by AAII. Counts for 10 days.')}${fld('putCall','0.01','Cboe total put/call for the latest session. Counts for 6 days.')}${S.canWrite?'<button type="submit" class="primary">Save</button>':''}</form><p class="note" id="baroMS" role="status" style="margin:10px 0 0">${S.canWrite?'Leave a box empty to clear it. Until entered, the sign is left out and the score uses the remaining weights.':'You have view-only access, so these cannot be changed here.'}</p>`;
-  $('baroNote').textContent='How to read it: the signs tend to arrive in order. Capitulation and internals come first, then rates and credit ease, then buyers confirm. A reading of 65 or more has usually meant the odds have shifted, typically a few percent above the actual low; it does not mark the low itself. An alert is sent when the reading moves into a new zone.';
+  $('baroNote').textContent='How to read it: the signs tend to arrive in order. Capitulation and internals come first, then rates and credit ease, then buyers confirm. A reading of 65 or more has usually meant the odds have shifted, typically a few percent above the actual low; it does not mark the low itself. An alert is sent when the hypothetical stance changes.';
 }
 async function loadBaro(force){
   if(!force&&S.baroAt&&Date.now()-S.baroAt<60000)return;S.baroAt=Date.now();

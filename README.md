@@ -105,6 +105,16 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves
   into a new zone, a push alert goes to every device with alerts enabled.
+- **Hypothetical stance and paper portfolio:** each reading maps to one of five
+  stances in the S&P 500: Aggressive short under 20 (100% short), Conservative
+  short 20-34 (50% short), Neutral 35-49 (cash), Conservative long 50-64 (50%
+  long), Aggressive long 65 or more (100% long). A stance is taken only during
+  a selloff (the index at least 5% below its one-year high; otherwise Neutral)
+  and only once 60% of the weights are measured. A $1,000 paper portfolio earns
+  the index's move each session times the exposure set at the previous close,
+  and is shown against $1,000 held in the index, with the share of sessions in
+  which a position paid. No costs, dividends or interest are counted. It is a
+  test of the barometer, not advice. The push alert fires when the stance changes.
 - `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).
 
 ## After-hours indexes (`/indexes`): switched off
