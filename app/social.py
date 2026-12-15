@@ -24,12 +24,16 @@ import httpx
 log = logging.getLogger("social")
 NY = ZoneInfo("America/New_York")
 NEEDED = 40                 # sessions to collect before thresholds can be set
-SAMPLE = 300                # posts requested per session ($0.005 each on X's pay-per-use API)
+SAMPLE = 500                # posts requested per session ($0.005 each on X's pay-per-use API)
 MIN_SIDED = 30              # posts that took a side, below which the day gives no index
 PER_AUTHOR = 2
-WINDOWS = (dt.time(10, 30), dt.time(13, 0), dt.time(16, 0))      # New York: sample up to these times
+# Ten takes of 50 across the day (New York time), because mood moves during a session: the open, every
+# 45 minutes through the day, and just after the close. Each take is the newest posts before that moment,
+# read back after the close, which gives the same posts as sampling live.
+WINDOWS = tuple(dt.time(h, m) for h, m in ((9, 30), (10, 15), (11, 0), (11, 45), (12, 30), (13, 15), (14, 0), (14, 45), (15, 30), (16, 15)))
+MIN_HALF = 15               # sided posts needed to show a morning or afternoon index
 SEARCH = "https://api.x.com/2/tweets/search/recent"
-VERSION = 2                 # of the sampling query and the labels; sessions made under another version are not counted
+VERSION = 3                 # of the sampling query and the labels; sessions made under another version are not counted
 # What we sample. The words are topics, never moods: searching for "crash" or "rally" would decide the answer
 # before the classifier sees a post. Posts with links are left out (headlines, promotions and bots carry
 # links; opinions mostly do not), as are crypto chatter and the commonest promotion words.
@@ -70,8 +74,11 @@ class SocialError(Exception):
 
 def clean(posts: list[dict], per_author: int = PER_AUTHOR) -> list[dict]:
     """Drop near-duplicates (copy-paste spam), very short posts and all but a few posts per author."""
-    seen, by_author, out = set(), {}, []
+    seen, ids, by_author, out = set(), set(), {}, []
     for p in posts:
+        if p.get("id") in ids:
+            continue                                    # the same post returned by two takes
+        ids.add(p.get("id"))
         text = " ".join(str(p.get("text") or "").split())
         norm = re.sub(r"https?://\S+|[^a-z0-9$ ]", "", text.lower()).strip()
         if len(norm) < 20 or norm[:80] in seen:
@@ -81,7 +88,7 @@ def clean(posts: list[dict], per_author: int = PER_AUTHOR) -> list[dict]:
             continue
         seen.add(norm[:80])
         by_author[a] = by_author.get(a, 0) + 1
-        out.append({"id": p.get("id"), "author_id": a, "text": text[:600]})
+        out.append({"id": p.get("id"), "author_id": a, "text": text[:600], "w": p.get("w", 0)})
     return out
 
 
@@ -92,6 +99,16 @@ def tally(labels: list[str]) -> dict:
     sided = bull + bear
     return {"n": len(labels), "bull": bull, "bear": bear, "neither": len(labels) - sided, "panic": panic, "euphoric": euphoric,
             "index": round(100 * (bull - bear) / sided) if sided >= MIN_SIDED else None, "v": VERSION}
+
+
+def halves(posts: list[dict], labels: list[str], split: int) -> dict:
+    """The index for the morning and the afternoon takes, where enough posts took a side."""
+    out = {}
+    for name, keep in (("am", lambda w: w < split), ("pm", lambda w: w >= split)):
+        part = [x for p, x in zip(posts, labels) if keep(p.get("w", 0))]
+        bull, bear = sum(x in ("B", "E") for x in part), sum(x in ("S", "P") for x in part)
+        out[name] = round(100 * (bull - bear) / (bull + bear)) if bull + bear >= MIN_HALF else None
+    return out
 
 
 def summary(items: list[dict]) -> dict:
@@ -134,7 +151,7 @@ class Social:
         now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=30)       # X rejects an end_time in the last few seconds
         async with httpx.AsyncClient(timeout=30) as client:
             query = None
-            for t in WINDOWS:
+            for w, t in enumerate(WINDOWS):
                 end = min(dt.datetime.combine(d, t, NY).astimezone(dt.timezone.utc), now)
                 for q in ([query] if query else QUERIES):
                     r = await client.get(SEARCH, headers={"Authorization": f"Bearer {self.x_token}"},
@@ -145,7 +162,7 @@ class Social:
                     if r.status_code != 200:
                         raise SocialError(f"X search failed: HTTP {r.status_code} {_reason(r)}")
                     query = q
-                    out += r.json().get("data") or []
+                    out += [{**p, "w": w} for p in r.json().get("data") or []]
                     break
         return out
 
@@ -188,7 +205,9 @@ class Social:
         kept = clean(raw)
         if not kept:
             raise SocialError("X returned no usable posts")
-        return {"d": day, "fetched": len(raw), **tally(await self.classify(kept)), "model": self.model}
+        labels = await self.classify(kept)
+        half = len(WINDOWS) // 2                        # takes up to 12:30 are the morning
+        return {"d": day, "fetched": len(raw), **tally(labels), **halves(kept, labels, half), "takes": len(WINDOWS), "model": self.model}
 
 
 def _reason(r: httpx.Response) -> str:

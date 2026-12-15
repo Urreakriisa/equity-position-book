@@ -49,7 +49,7 @@ details summary{cursor:pointer;font-weight:600} .up{color:var(--up)} .dn{color:v
   <section class="card" id="social" hidden>
     <h2>Social sentiment index (X)</h2>
     <div class="k" id="socK"></div>
-    <p class="note">Our own index: about 300 posts about the market are sampled from X each session and classed bullish, bearish or neither by a language model. −100 is all bearish, +100 all bullish. It is a contrarian reading and is not part of the barometer's score yet, because it needs a history before "extreme" can be defined.</p>
+    <p class="note">Our own index: about 500 posts about the market are sampled from X each session, in ten takes of 50 from the open to the close, and classed bullish, bearish or neither by a language model. −100 is all bearish, +100 all bullish. It is a contrarian reading and is not part of the barometer's score yet, because it needs a history before "extreme" can be defined.</p>
   </section>
   <section class="card" id="signs" hidden>
     <h2 id="signsH">The signs being read now</h2>
@@ -117,7 +117,7 @@ async function load(){
   const s=f.social;
   if(s&&s.latest){
     const K=$('socK'),sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v),L=s.latest;K.replaceChildren();
-    kpi(K,'Latest session',sg(L.index),`${day(L.d)}: ${L.bull} bullish (${L.euphoric||0} euphoric), ${L.bear} bearish (${L.panic||0} in panic), ${L.neither} neither`);
+    kpi(K,'Latest session',sg(L.index),`${day(L.d)}: ${L.bull} bullish (${L.euphoric||0} euphoric), ${L.bear} bearish (${L.panic||0} in panic), ${L.neither} neither`+(L.am!=null&&L.pm!=null?`. Morning ${sg(L.am)}, afternoon ${sg(L.pm)}`:''));
     kpi(K,'5-session average',sg(s.avg5),'Smooths single-day noise');
     kpi(K,'Sessions collected',`${s.sessions} of ${s.needed}`,'needed before it is scored');
     $('social').hidden=false;

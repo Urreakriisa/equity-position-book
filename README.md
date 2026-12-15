@@ -128,9 +128,9 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   test of the barometer, not advice. The push alert fires when the stance changes.
 - `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).
 - **Social sentiment index (X):** our own index, built once per session after
-  the close. About 300 posts mentioning the market are sampled across the
-  trading day from X's recent-search API (pay-per-use, $0.005 a post, about
-  $1.50 a session), de-duplicated, and classed bullish, bearish or neither by
+  the close. About 500 posts mentioning the market are sampled in ten
+  takes of 50 from the open to just after the close, from X's recent-search
+  API (pay-per-use, $0.005 a post, about $2.50 a session), de-duplicated, and classed bullish, bearish or neither by
   a language model (Anthropic Messages API) with five labels: panic, bearish,
   neither, bullish, euphoric. Index = 100 x (bullish - bearish) / (bullish +
   bearish), with the extremes counted on their side and also reported alone.

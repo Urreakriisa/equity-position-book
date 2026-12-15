@@ -982,8 +982,9 @@ def test_social_sentiment_index(client):
     import asyncio
     from app import social as so
 
-    posts = ([{"id": i, "author_id": f"a{i}", "text": f"Stocks are going much higher from here, buying number {i}"} for i in range(40)]
-             + [{"id": 100 + i, "author_id": f"b{i}", "text": f"This market is about to crash hard, shorting it {i}"} for i in range(20)]
+    posts = ([{"id": i, "author_id": f"a{i}", "w": 2, "text": f"Stocks are going much higher from here, buying number {i}"} for i in range(40)]
+             + [{"id": 100 + i, "author_id": f"b{i}", "w": 8, "text": f"This market is about to crash hard, shorting it {i}"} for i in range(20)]
+             + [{"id": 0, "author_id": "dup", "w": 3, "text": "The very same post returned again by a later take of the sample"}]
              + [{"id": 200 + i, "author_id": "spam", "text": "JOIN my trading group for free signals today!! https://t.co/x"} for i in range(5)]
              + [{"id": 300, "author_id": "c", "text": "too short"}]
              + [{"id": 400 + i, "author_id": "busy", "text": f"Another different long thought about the market, part {i}"} for i in range(5)])
@@ -1021,8 +1022,9 @@ def test_social_sentiment_index(client):
     assert eng.social_due()
     b = client.post("/api/barometer/social/run").json()
     row = b["social"]["latest"]
-    assert row == {"d": row["d"], "fetched": 71, "n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0,
-                   "index": 33, "v": so.VERSION, "model": so.MODEL}
+    assert row == {"d": row["d"], "fetched": 72, "n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0,
+                   "index": 33, "v": so.VERSION, "am": 100, "pm": -100, "takes": 10, "model": so.MODEL}       # bullish morning, bearish afternoon
+    assert so.SAMPLE == 500 and len(so.WINDOWS) == 10 and so.SAMPLE // len(so.WINDOWS) == 50
     assert b["social"]["sessions"] == 1 and b["social"]["configured"] and not eng.social_due() and Fake.calls == 1
     assert len(b["signals"]) == 12 and len(b["top"]["signals"]) == 12          # shown, not scored
     stored = json.dumps(eng.store.get("soc:hist"))
