@@ -413,7 +413,8 @@ class Engine:
         cl = self.close_level(code) if closes else None
         if cl and cl["date"] and cl["date"] > max(closes):
             closes[cl["date"]] = round(cl["level"], 2)
-        return closes
+        done = last_session()                    # a session still trading is not a close
+        return {d: v for d, v in closes.items() if d <= done}
 
     def _spx_closes(self) -> dict[str, float]:
         return self._index_closes("SPX")
@@ -433,7 +434,8 @@ class Engine:
 
     def barometer_now(self) -> dict:
         mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
-        leaders = {name: [r[4] for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or []]
+        done = last_session()
+        leaders = {name: [r[4] for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or [] if r[0] <= done]
                    for name, etf in LEADERS.items()}
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
         return barometer.score(self._spx_closes(), mkt["VIX"], mkt["UST2"], mkt["HY"],
@@ -452,7 +454,7 @@ class Engine:
         entry = {"d": b["asOf"], "score": b["bull"], "zone": b["bullZone"], "cov": b["bullCoverage"], "side": b["side"],
                  "stance": st["name"], "exp": st["exposure"]}
         if same != entry:
-            hist = [h for h in hist if h["d"] != b["asOf"]] + [entry]
+            hist = [h for h in hist if h["d"] < b["asOf"]] + [entry]      # also drops a reading taken mid-session
             self.store.put("baro:hist", {"items": sorted(hist, key=lambda h: h["d"])[-400:]})
         # One alert when the hypothetical stance changes from the previous session's.
         if prev and prev.get("stance") and prev["stance"] != st["name"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
