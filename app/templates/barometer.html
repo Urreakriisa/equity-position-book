@@ -32,13 +32,13 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
 <main>
   <header>
     <h1>Market barometer</h1>
-    <p class="sub">Twelve signs of a market low and twelve of a market high, scored at each close on a scale from 0 (bearish) to 100 (bullish). A hypothetical exercise, not investment advice.</p>
+    <p class="sub">Fifteen signs of a market low and twelve of a market high, scored at each close on a scale from 0 (bearish) to 100 (bullish). A hypothetical exercise, not investment advice.</p>
   </header>
   <p class="card" id="status" role="status">Loading the latest reading…</p>
   <section class="card" id="reading" hidden>
     <div class="top"><div class="g" id="gauge"></div>
       <div class="n"><div class="v"><span id="val"></span><small> / 100</small></div><span class="chip" id="zone"></span>
-        <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="asof"></p></div></div>
+        <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="why"></p><p class="note" id="asof"></p></div></div>
   </section>
   <section class="card" id="trend" hidden>
     <h2>Trend: the reading at each close</h2>
@@ -50,7 +50,7 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
     <h2>Hypothetical $1,000 paper portfolios</h2>
     <div class="k" id="kpis"></div>
     <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Close</th><th>Stance set</th><th class="num">Reading</th><th class="num">S&amp;P 500 portfolio</th><th class="num">Nasdaq-100 portfolio</th></tr></thead><tbody id="bookRows"></tbody></table></div>
-    <p class="note">The stance follows the reading: Aggressive short under 20 (100% short), Conservative short 20 to 34 (50% short), Neutral 35 to 49 (cash), Conservative long 50 to 64 (50% long), Aggressive long at 65 or more (100% long). Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, dividends or interest are counted.</p>
+    <p class="note">Never short. Exposure is the average of two legs. The barometer leg is 100% long at a reading of 65 or more, 50% long from 50 to 64 and in cash below 50, and a new band takes effect only after three closes in a row in it. The trend leg is 100% long while the S&amp;P 500 is above its 200-day average and in cash below it. The stance is Neutral at 0%, Conservative long up to 50% and Aggressive long above that. Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, dividends or interest are counted.</p>
   </section>
   <section class="card" id="back" hidden>
     <h2>Backtest: $1,000 following the stance</h2>
@@ -129,7 +129,7 @@ async function load(){
   const zones=[m.zoneLow,m.zoneMid,m.zoneHigh],zi=zones.indexOf(m.zone);
   $('gauge').replaceChildren(gauge(m.reading,zones));$('val').textContent=m.reading;$('zone').textContent=m.zone;$('zone').className='chip t'+zi;
   $('regime').textContent=m.regime||'';
-  $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% ${m.exposure>0?'long':'short'})`:' (in cash)');
+  $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% long)`:' (in cash)');$('why').textContent=m.why||'';
   $('asof').textContent=`Close of ${day(m.asOf)}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
   $('reading').hidden=false;
   HIST=f.history||[];

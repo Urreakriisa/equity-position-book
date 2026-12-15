@@ -34,7 +34,7 @@ def parse(text: str) -> dict[str, float]:
 
 # Daily market series for the barometer: the VIX, the two-year Treasury yield
 # and the high-yield bond spread (ICE BofA option-adjusted, in percent).
-MARKET = {"VIX": "VIXCLS", "UST2": "DGS2", "HY": "BAMLH0A0HYM2"}
+MARKET = {"VIX": "VIXCLS", "UST2": "DGS2", "HY": "BAMLH0A0HYM2", "VIX3M": "VXVCLS"}
 
 
 async def closes(code: str, years: int = 3) -> dict[str, float]:

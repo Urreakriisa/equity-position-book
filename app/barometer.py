@@ -13,15 +13,20 @@ stores and schedules. All readings are end of day.
 from __future__ import annotations
 
 KEEP_CLOSES = 320          # per stock: enough for a 252-day low on each of the last 60 sessions
-KEEP_VOLUMES = 15
+KEEP_VOLUMES = 45          # sessions of volume per stock: enough for the breadth-thrust sign
+MIN_VOLUMES = 40           # a record with fewer is reloaded in full once
 SERIES_DAYS = 60
 MIN_STOCKS = 50            # fewer than this and the breadth counts are not shown
 
 ZONES = ((65, "Confirmed"), (35, "Forming"), (0, "Too early"))
-# A hypothetical stance for each reading: the share of a paper portfolio held
-# long (+) or short (-) in the S&P 500. It applies only during a selloff.
-STANCES = ((65, "Aggressive long", 1.0), (50, "Conservative long", 0.5), (35, "Neutral", 0.0),
-           (20, "Conservative short", -0.5), (0, "Aggressive short", -1.0))
+# The hypothetical stance. Never short: an 18-year test (2008-2026) found that shorting lost money
+# in every variant tried, and that daily switching whipsawed. Exposure is the average of two legs:
+#   the barometer leg  - 100% long at 65 or more, 50% at 50 to 64, cash below 50, and a new band
+#                        counts only after CONFIRM consecutive closes in it;
+#   the trend leg      - 100% long while the S&P 500 is above its TREND_DAYS-day average, else cash.
+STANCES = ((65, "Aggressive long", 1.0), (50, "Conservative long", 0.5), (0, "Neutral", 0.0))
+CONFIRM = 3
+TREND_DAYS = 200
 CORRECTION = 5.0           # a selloff: the index at least this many % below its one-year high
 MIN_COVERAGE = 60          # % of the weights that must be measured before a stance is taken
 BOOK_START = 1000.0
@@ -33,22 +38,28 @@ GROUPS = (("capitulation", "Capitulation", "Sellers are exhausted"),
           ("confirmation", "Confirmation", "Buyers return"))
 # key, group, name, weight
 SIGNALS = (
-    ("vixSpike", "capitulation", "Volatility spike", 8),
-    ("vixDiv", "capitulation", "Volatility divergence", 8),
-    ("aaii", "capitulation", "Investor survey (AAII bears)", 7),
-    ("putCall", "capitulation", "Put/call ratio", 7),
-    ("washout", "internals", "Breadth washout", 11),
-    ("lowsDiv", "internals", "New-lows divergence", 9),
-    ("ust2", "rates", "Two-year Treasury yield", 10),
-    ("credit", "rates", "High-yield credit spread", 8),
-    ("thrust", "confirmation", "90% up-volume day", 11),
-    ("trend", "confirmation", "Index trend (technical)", 8),
-    ("leaders", "confirmation", "Banks and semiconductors", 7),
-    ("estimates", "confirmation", "Earnings estimates", 6),
+    ("vixSpike", "capitulation", "Volatility spike", 6),
+    ("vixDiv", "capitulation", "Volatility divergence", 6),
+    ("volCurve", "capitulation", "Volatility curve (VIX vs 3-month VIX)", 6),
+    ("rsi", "capitulation", "Oversold (RSI)", 6),
+    ("aaii", "capitulation", "Investor survey (AAII bears)", 6),
+    ("putCall", "capitulation", "Put/call ratio", 6),
+    ("washout", "internals", "Breadth washout", 9),
+    ("lowsDiv", "internals", "New-lows divergence", 8),
+    ("ust2", "rates", "Two-year Treasury yield", 9),
+    ("credit", "rates", "High-yield credit spread", 7),
+    ("thrust", "confirmation", "90% up-volume day", 8),
+    ("zweig", "confirmation", "Breadth thrust", 6),
+    ("trend", "confirmation", "Index trend (technical)", 7),
+    ("leaders", "confirmation", "Banks and semiconductors", 6),
+    ("estimates", "confirmation", "Earnings estimates", 4),
 )
 RULES = {
     "vixSpike": "VIX above 35 in the last 30 sessions; above 28 counts half.",
     "vixDiv": "Index within 3% of its 60-session low while the VIX stays at least 20% under its peak; within 6% counts half.",
+    "volCurve": "The VIX closed above the 3-month VIX in the last 20 sessions and is now back under 95% of it; back under 100% counts half.",
+    "rsi": "14-day RSI of the S&P 500 under 30 in the last 10 sessions; under 35 counts half.",
+    "zweig": "The 10-day average share of volume in rising stocks went from under 40% to over 61.5% within 10 sessions, in the last 20; reaching 55% counts half.",
     "aaii": "Bears at 50% or more; 42% counts half.",
     "putCall": "SPY put/call volume, 5-session average, in the top tenth of its past year; the top quarter counts half. (Hand-entered Cboe total: 1.10, or 0.95 for half.)",
     "washout": "Under 20% of S&P 500 stocks above their 50-day average in the last 20 sessions; under 30% counts half.",
@@ -105,12 +116,51 @@ def zone(score: float) -> str:
     return next(name for floor, name in ZONES if score >= floor)
 
 
-def stance(bull: float | None, coverage: float) -> dict:
-    """The hypothetical stance for a reading on the 0 (bearish) to 100 (bullish) scale."""
+def band(bull: float | None, coverage: float = 100) -> int:
+    """0 cash, 1 half long, 2 fully long: the barometer leg's band for one reading."""
+    if bull is None or coverage < MIN_COVERAGE:
+        return 0
+    return 2 if bull >= STANCES[0][0] else 1 if bull >= STANCES[1][0] else 0
+
+
+def confirmed(bands: list[int], n: int = CONFIRM) -> list[int]:
+    """The band in force at each close: a new band takes over only after n consecutive closes in it."""
+    out, cur, pend, run = [], bands[0] if bands else 0, None, 0
+    for k in bands:
+        if k == cur:
+            pend, run = None, 0
+        else:
+            run = run + 1 if k == pend else 1
+            pend = k
+            if run >= n:
+                cur, pend, run = k, None, 0
+        out.append(cur)
+    return out
+
+
+def trend_up(closes: list[float], n: int = TREND_DAYS) -> bool | None:
+    """Is the latest close above its n-day average? None with too little history."""
+    return closes[-1] > sum(closes[-n:]) / n if len(closes) >= n else None
+
+
+LEG = (0.0, 0.5, 1.0)
+
+
+def stance(bull: float | None, coverage: float, in_force: int | None = None, trend: bool | None = None) -> dict:
+    """The hypothetical stance: the average of the barometer leg (the confirmed band; today's own
+    band when no history is given) and the trend leg. With no trend reading the barometer leg stands alone."""
     if bull is None or coverage < MIN_COVERAGE:
         return {"name": "No stance", "exposure": 0.0, "why": f"Fewer than {MIN_COVERAGE}% of the weights are measured."}
-    name, exp = next((n, e) for floor, n, e in STANCES if bull >= floor)
-    return {"name": name, "exposure": exp, "why": f"Reading of {bull:g}."}
+    today = band(bull, coverage)
+    k = today if in_force is None else in_force
+    leg = LEG[k]
+    exp = leg if trend is None else round((leg + (1.0 if trend else 0.0)) / 2, 2)
+    name = "Aggressive long" if exp > 0.5 else "Conservative long" if exp > 0 else "Neutral"
+    why = f"Barometer leg {leg:.0%} long (reading {bull:g}"
+    why += ")" if k == today else f"; a move to the {LEG[today]:.0%} band needs {CONFIRM} closes in a row)"
+    if trend is not None:
+        why += f"; trend leg {'100% long: the S&P 500 is above' if trend else 'in cash: the S&P 500 is below'} its {TREND_DAYS}-day average"
+    return {"name": name, "exposure": exp, "why": why + ".", "leg": leg, "trend": trend, "band": k, "raw": today}
 
 
 def book(history: list[dict], spx: dict[str, float] | None, start: float = BOOK_START) -> dict:
@@ -228,7 +278,8 @@ def _na(key, why):
 
 def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict[str, float] | None,
           hy: dict[str, float] | None, br: dict | None, leaders: dict[str, list[float]] | None,
-          manual: dict | None, est_up: float | None, today: str, pc: dict[str, float] | None = None) -> dict:
+          manual: dict | None, est_up: float | None, today: str, pc: dict[str, float] | None = None,
+          vix3m: dict[str, float] | None = None) -> dict:
     """One reading from the data in hand. Signs with no data are left out of
     the total and listed as not measured, so the reading never pretends."""
     s = _vals(spx, 60)
@@ -251,6 +302,36 @@ def score(spx: dict[str, float] | None, vix: dict[str, float] | None, ust2: dict
                                  f"VIX {cur:.1f} vs {peak60:.1f} peak", f"Index {dist * 100:.1f}% above its 60-session low")
     else:
         sig["vixSpike"], sig["vixDiv"] = _na("vixSpike", "Waiting for VIX data"), _na("vixDiv", "Waiting for VIX data")
+
+    # Volatility curve: panic shows as the VIX above the 3-month VIX; the turn back is the tell.
+    days3 = sorted(d for d in (vix3m or {}) if d in (vix or {}))[-20:]
+    if len(days3) >= 20:
+        ratios = [vix[d] / vix3m[d] for d in days3]
+        cur, top20 = ratios[-1], max(ratios)
+        sig["volCurve"] = _sig("volCurve", (1 if cur < 0.95 else 0.5 if cur < 1 else 0) if top20 >= 1 else 0,
+                               f"VIX at {cur:.0%} of the 3-month VIX", f"20-session high {top20:.0%}")
+    else:
+        sig["volCurve"] = _na("volCurve", "Waiting for 3-month VIX data")
+    r = rsi(_vals(spx, 250))
+    if r:
+        low10 = min(r[-10:])
+        sig["rsi"] = _sig("rsi", 1 if low10 < 30 else 0.5 if low10 < 35 else 0, f"10-session low {low10:.0f}", f"Now {r[-1]:.0f}")
+    else:
+        sig["rsi"] = _na("rsi", "Waiting for index data")
+    uv_all = [x for x in (br or {}).get("upvol") or [] if x is not None]
+    if len(uv_all) >= 30:
+        e, ema = uv_all[0], []
+        for x in uv_all:
+            e = e + (x - e) * 2 / 11
+            ema.append(e)
+        best = 0.0                                   # in the last 20 sessions: the most the average rose within 10 sessions of being under 40
+        for i in range(max(0, len(ema) - 20), len(ema)):
+            if any(v < 40 for v in ema[max(0, i - 10):i]):
+                best = max(best, ema[i])
+        sig["zweig"] = _sig("zweig", 1 if best > 61.5 else 0.5 if best >= 55 else 0,
+                            f"10-day average of up-volume {ema[-1]:.0f}%", f"20-session low {min(ema[-20:]):.0f}%, high {max(ema[-20:]):.0f}%")
+    else:
+        sig["zweig"] = _na("zweig", "Building breadth data")
 
     auto = put_call(pc, max(spx) if spx else today)
     for key, hi, mid, fmt in (("aaii", 50, 42, "{:.1f}% bears"), ("putCall", 1.10, 0.95, "{:.2f}")):
@@ -429,6 +510,23 @@ def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawd
     value, weight, rows = _total(sig, TOP_SIGNALS, TOP_RULES)
     return {"score": value, "zone": next(n for f, n in TOP_ZONES if value >= f) if value is not None else None,
             "coverage": weight, "signals": rows}
+
+
+def rsi(closes: list[float], n: int = 14) -> list[float]:
+    """Wilder's RSI for each close after the first n; empty with too little history."""
+    if len(closes) < n * 4:
+        return []
+    out, g, l = [], 0.0, 0.0
+    for i in range(1, len(closes)):
+        d = closes[i] - closes[i - 1]
+        up, dn = max(d, 0.0), max(-d, 0.0)
+        if i <= n:
+            g, l = g + up / n, l + dn / n
+        else:
+            g, l = (g * (n - 1) + up) / n, (l * (n - 1) + dn) / n
+        if i >= n:
+            out.append(100.0 if l == 0 else 100 - 100 / (1 + g / l))
+    return out
 
 
 PC_MIN, PC_STALE = 120, 6          # sessions of history needed for a percentile; days before the feed counts as stale

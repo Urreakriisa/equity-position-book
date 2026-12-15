@@ -364,7 +364,7 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
 
   <div class="tabpage" id="tab-barometer" hidden>
     <section class="panel">
-      <div class="ph"><h2>Market barometer</h2><span class="mut" style="font-size:12px">Twelve signs of a market low and twelve of a market high, scored at each close. Not investment advice</span></div>
+      <div class="ph"><h2>Market barometer</h2><span class="mut" style="font-size:12px">Fifteen signs of a market low and twelve of a market high, scored at each close. Not investment advice</span></div>
       <div class="status" id="baroS">The barometer loads when you open this tab.</div>
       <div class="baro" id="baroTop"></div>
     </section>
@@ -870,7 +870,7 @@ function baroTop(B){
   return`<div class="baroG">${baroGauge(B.bull,Z)}</div>
   <div class="baroN"><div class="num baroV">${B.bull==null?'—':B.bull}<span class="mut" style="font-size:18px"> / 100</span></div>
   <div><span class="chip ${tone}" style="font-size:13px;padding:3px 9px;font-family:var(--sans);font-weight:700">${esc(B.bullZone||'Waiting for data')}</span> <span class="mut" style="font-size:12.5px">0 is bearish, 100 is bullish</span></div>
-  <p class="baroP">Hypothetical stance: <b>${esc((B.stance||{}).name||'—')}</b> (${esc(baroExp((B.stance||{}).exposure))}).</p>
+  <p class="baroP">Hypothetical stance: <b>${esc((B.stance||{}).name||'—')}</b> (${esc(baroExp((B.stance||{}).exposure))}). <span class="mut">${esc((B.stance||{}).why||'')}</span></p>
   <p class="baroP">${esc(B.regime||'')} ${met} of ${sig.length} ${what} signs met, ${half} partly${na?`, ${na} not measured`:''}.${B.side==='top'&&B.top.score!=null?` The reading is 100 minus the top score of ${B.top.score}.`:''}</p>
   <p class="baroP mut">${ix.last?`S&amp;P 500 ${ix.last.toLocaleString('en-US',{maximumFractionDigits:0})}, one-year high ${ix.high.toLocaleString('en-US',{maximumFractionDigits:0})}. `:''}${B.asOf?`Close of ${esc(B.asOf)}.`:''}${B.bullCoverage<100&&B.bull!=null?` Scored on ${B.bullCoverage}% of the weights.`:''}</p></div>`;
 }
@@ -885,7 +885,7 @@ function baroTable(B,part,groups){
   return h+'</tbody>';
 }
 function baroStanceTone(e){return e>0?'up':e<0?'dn':'';}
-function baroExp(e){return e?`${Math.abs(e*100)}% ${e>0?'long':'short'} the S&P 500`:'in cash';}
+function baroExp(e){return e?`${Math.abs(e*100)}% long the S&P 500`:'in cash';}
 function baroBook(B,width){
   const KS=(B.books&&B.books.length?B.books:[{code:'SPX',name:'S&P 500',...(B.book||{})}]),st=B.stance||{},usd=v=>v==null?'—':'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(2)+'%';
   const COL=['--accent','--bench'];
@@ -907,9 +907,9 @@ function baroBook(B,width){
   const by={};KS.forEach((K,i)=>(K.rows||[]).forEach(r=>{(by[r.d]=by[r.d]||{d:r.d,stance:r.stance,score:r.score,k:[]}).k[i]=r;}));
   const rows=Object.values(by).sort((a,b)=>a.d<b.d?1:-1).slice(0,10);
   h+=`<div class="scroll"><table id="baroBT"><thead><tr><th style="text-align:left">Close</th><th style="text-align:left">Stance set</th><th>Reading</th>${KS.map(K=>`<th>${esc(K.name)} day</th><th>${esc(K.name)} portfolio</th>`).join('')}</tr></thead><tbody>${rows.length?rows.map(r=>`<tr><td class="num" style="text-align:left">${esc(r.d)}</td><td style="text-align:left">${esc(r.stance||'—')}</td><td class="num">${r.score??'—'}</td>${KS.map((K,i)=>{const x=r.k[i];return x?`<td class="num ${cls(x.chg)}">${x.chg==null?'—':sg(x.chg)}</td><td class="num">${usd(x.value)}</td>`:'<td class="num mut">—</td><td class="num mut">—</td>';}).join('')}</tr>`).join(''):`<tr><td class="empty" colspan="${3+2*KS.length}">The first row appears at the first close with a stance.</td></tr>`}</tbody></table></div>`;
-  const rules=(B.stances||[]).slice().reverse().map((s,i,a)=>`${esc(s.name)} at ${s.from}${i?'–'+(a[i-1].from-1):' or more'} (${esc(baroExp(s.exposure).replace(' the S&P 500',''))})`).join('; ');
+  const rules='Never short. Exposure is the average of two legs. The barometer leg is 100% long at a reading of 65 or more, 50% long from 50 to 64 and in cash below 50, and a new band takes effect only after three closes in a row in it. The trend leg is 100% long while the S&amp;P 500 is above its 200-day average and in cash below it. The stance is Neutral at 0%, Conservative long up to 50% and Aggressive long above that.';
   const sr=B.stanceRules||{};
-  h+=`<p class="note" style="margin:0;padding:12px 16px">Hypothetical, for testing the barometer, not a recommendation to trade. One stance, set by the reading, is applied to each index separately with its own $${(KS[0].start||1000).toLocaleString('en-US')}: ${rules}. During a selloff (the S&amp;P 500 at least ${sr.correction}% below its one-year high) the reading is the bottom score; otherwise it is 100 minus the top score. No stance is taken until ${sr.minCoverage}% of the weights are measured. Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, borrowing costs, dividends or interest on cash are counted, and a real trade would fill at the next open, not at the close.</p>`;
+  h+=`<p class="note" style="margin:0;padding:12px 16px">Hypothetical, for testing the barometer, not a recommendation to trade. One stance is applied to each index separately with its own $${(KS[0].start||1000).toLocaleString('en-US')}. ${rules} During a selloff (the S&amp;P 500 at least ${sr.correction}% below its one-year high) the reading is the bottom score; otherwise it is 100 minus the top score. No stance is taken until ${sr.minCoverage}% of the weights are measured. Each session a portfolio earns its index's move times the exposure set at the previous close; no trading costs, dividends or interest are counted. These rules were chosen from an 18-year test of half the signs, so treat the live portfolios as the real test. They restarted when the rules changed. An alert is sent when the stance changes.</p>`;
   return h;
 }
 function baroSocial(X){
@@ -928,12 +928,12 @@ function baroSocial(X){
 function baroBack(T){
   if(!T||!T.length)return'<tbody><tr><td class="mut">Not enough history yet.</td></tr></tbody>';
   const usd=v=>'$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),pc=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%';
-  let h='<thead><tr><th style="text-align:left">Window</th><th style="text-align:left">Index</th><th>Following the stance</th><th>Buy and hold</th><th>Difference</th><th>Worst drop</th><th>Days long / cash / short</th></tr></thead><tbody>';
+  let h='<thead><tr><th style="text-align:left">Window</th><th style="text-align:left">Index</th><th>Following the stance</th><th>Buy and hold</th><th>Difference</th><th>Worst drop</th><th>Days long / in cash</th></tr></thead><tbody>';
   for(const w of T)for(const x of w.indexes){
     const d=x.value-x.bench;
     h+=`<tr><td style="text-align:left">${w.sessions} sessions<span class="mut" style="display:block;font-size:12px">since ${esc(w.since)}</span></td><td style="text-align:left">${esc(x.name)}</td>
     <td class="num"><b>${usd(x.value)}</b> <span class="${x.ret>=0?'up':'dn'}">${pc(x.ret)}</span></td><td class="num">${usd(x.bench)} <span class="${x.benchRet>=0?'up':'dn'}">${pc(x.benchRet)}</span></td>
-    <td class="num ${d>=0?'up':'dn'}">${d>=0?'+':'−'}${usd(Math.abs(d))}</td><td class="num">${pc(x.drawdown)}</td><td class="num">${x.long} / ${x.cash} / ${x.short}</td></tr>`;}
+    <td class="num ${d>=0?'up':'dn'}">${d>=0?'+':'−'}${usd(Math.abs(d))}</td><td class="num">${pc(x.drawdown)}</td><td class="num">${x.long} / ${x.cash}</td></tr>`;}
   return h+'</tbody>';
 }
 function rBaro(M){

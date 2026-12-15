@@ -480,7 +480,8 @@ class Engine:
                 continue
             async def load(s, cur=cur):
                 done_rows = lambda rows: [r for r in rows if r[0] <= want]     # drop an unfinished session
-                rec = barometer.merge(cur, done_rows(await self.av.daily_cv(s))) if cur else None
+                enough = cur and len(cur.get("v") or []) >= barometer.MIN_VOLUMES       # older records kept too few volumes
+                rec = barometer.merge(cur, done_rows(await self.av.daily_cv(s))) if enough else None
                 if rec is None:
                     rows = done_rows(await self.av.daily_cv(s, full=True))
                     if len(rows) < 2:
@@ -559,7 +560,7 @@ class Engine:
         reconstructed for earlier sessions from the stored series (est: True). A reconstruction leaves
         out what has no history (earnings estimates, hand-entered surveys, and breadth before its
         60-session record), and it never feeds the paper portfolios, which stay live-only."""
-        live = (self.store.get("baro:hist") or {}).get("items") or []
+        live = self._baro_hist()
         spx, done = self._spx_closes(), last_session()
         first = live[0]["d"] if live else "9999"
         days = [d for d in sorted(spx) if d <= done and d < first][-n:]
@@ -574,7 +575,8 @@ class Engine:
                 k = sum(1 for x in (br or {}).get("dates") or [] if x <= d)
                 b = {**br, **{f: br[f][:k] for f in ("above50", "lows", "upvol")}} if br and k else None
                 r = barometer.score(upto(spx, d), upto(mkt["VIX"], d), upto(mkt["UST2"], d), upto(mkt["HY"], d), b,
-                                    {name: [x[4] for x in rs if x[0] <= d] for name, rs in rows.items()}, None, None, d, pc)
+                                    {name: [x[4] for x in rs if x[0] <= d] for name, rs in rows.items()}, None, None, d, pc,
+                                    upto(mkt.get("VIX3M") or {}, d))
                 if r["bull"] is not None and r["bullCoverage"] >= 50:
                     back.append({"d": d, "score": r["bull"], "side": r["side"], "cov": r["bullCoverage"], "est": True})
             self._cache["trend"] = (key, back)
@@ -584,10 +586,7 @@ class Engine:
         """What following the stance would have turned $1,000 into over the last N sessions, on each index.
         Past stances come from the reconstructed readings (see barometer_trend), so this is a backtest:
         approximate, built with hindsight, and separate from the live paper portfolios."""
-        hist = []
-        for h in self.barometer_trend(n=130):
-            st = barometer.stance(h["score"], h.get("cov") or 0)
-            hist.append({"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"]})
+        hist = self._stances(self.barometer_trend(n=130))
         out = []
         for n in windows:
             part = hist[-(n + 1):]
@@ -602,7 +601,36 @@ class Engine:
                 out.append(row)
         return out
 
+    HIST_V = 2          # bumped when the stance rules change, which restarts the live history and paper portfolios
+
+    def _baro_hist(self) -> list[dict]:
+        h = self.store.get("baro:hist") or {}
+        return (h.get("items") or []) if h.get("v") == self.HIST_V else []
+
+    def _stances(self, series: list[dict]) -> list[dict]:
+        """The stance at each close of a reading series ({d, score, cov}): the confirmed band and the trend leg."""
+        if not series:
+            return []
+        spx = self._spx_closes()
+        days = sorted(spx)
+        pos = {d: i for i, d in enumerate(days)}
+        inforce = barometer.confirmed([barometer.band(h["score"], h.get("cov") or 0) for h in series])
+        out = []
+        for h, k in zip(series, inforce):
+            i = pos.get(h["d"])
+            trend = barometer.trend_up([spx[d] for d in days[max(0, i - barometer.TREND_DAYS + 1):i + 1]]) if i is not None else None
+            st = barometer.stance(h["score"], max(h.get("cov") or 0, barometer.MIN_COVERAGE), k, trend)
+            out.append({"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"], "st": st})
+        return out
+
     def barometer_now(self) -> dict:
+        b = self._barometer_raw()
+        if b["bull"] is not None and b["asOf"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
+            series = [h for h in self.barometer_trend() if h["d"] < b["asOf"]] + [{"d": b["asOf"], "score": b["bull"], "cov": b["bullCoverage"]}]
+            b["stance"] = self._stances(series)[-1]["st"]
+        return b
+
+    def _barometer_raw(self) -> dict:
         mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
         done = last_session()
         leaders = {name: [r[4] for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or [] if r[0] <= done]
@@ -610,14 +638,15 @@ class Engine:
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
         return barometer.score(self._spx_closes(), mkt["VIX"], mkt["UST2"], mkt["HY"],
                                self.store.get("baro:breadth"), leaders, self.barometer_manual(),
-                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat(), self.pc_series())
+                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat(), self.pc_series(),
+                               mkt.get("VIX3M"))
 
     def barometer_tick(self) -> dict:
         """Recompute, keep one reading per session, and alert when the zone changes."""
         b = self.barometer_now()
         if b["bull"] is None or not b["asOf"]:
             return b
-        hist = (self.store.get("baro:hist") or {}).get("items") or []
+        hist = self._baro_hist()
         prev = next((h for h in reversed(hist) if h["d"] < b["asOf"]), None)
         same = hist[-1] if hist and hist[-1]["d"] == b["asOf"] else None
         st = b["stance"]
@@ -625,7 +654,7 @@ class Engine:
                  "stance": st["name"], "exp": st["exposure"]}
         if same != entry:
             hist = [h for h in hist if h["d"] < b["asOf"]] + [entry]      # also drops a reading taken mid-session
-            self.store.put("baro:hist", {"items": sorted(hist, key=lambda h: h["d"])[-400:]})
+            self.store.put("baro:hist", {"v": self.HIST_V, "items": sorted(hist, key=lambda h: h["d"])[-400:]})
         # One alert when the hypothetical stance changes from the previous session's.
         if prev and prev.get("stance") and prev["stance"] != st["name"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
             self._fire({"id": f'baro-{b["asOf"]}-{st["name"]}', "kind": "barometer", "ticker": "MARKET",
@@ -647,14 +676,15 @@ class Engine:
                 "groups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.GROUPS],
                 "topGroups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.TOP_GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
-                "history": (self.store.get("baro:hist") or {}).get("items") or [],
+                "history": self._baro_hist(),
                 "trend": self.barometer_trend(),
                 "backtest": self.barometer_backtest(),
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
-                "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE},
-                "book": barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._spx_closes()),
+                "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE,
+                                "confirm": barometer.CONFIRM, "trendDays": barometer.TREND_DAYS},
+                "book": barometer.book(self._baro_hist(), self._spx_closes()),
                 "books": [{"code": code, "name": name,
-                           **barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._index_closes(code))}
+                           **barometer.book(self._baro_hist(), self._index_closes(code))}
                           for code, name in barometer.BOOK_INDEXES],
                 "social": self.social_view(),
                 "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
@@ -678,7 +708,7 @@ class Engine:
                    "coverage": b["bullCoverage"], "signs": len(sigs),
                    "met": sum(1 for x in sigs if x["score"] == 1), "partly": sum(1 for x in sigs if x["score"] == 0.5),
                    "notYet": sum(1 for x in sigs if x["score"] == 0), "unmeasured": sum(1 for x in sigs if x["score"] is None),
-                   "stance": b["stance"]["name"], "exposure": b["stance"]["exposure"],
+                   "stance": b["stance"]["name"], "exposure": b["stance"]["exposure"], "why": b["stance"].get("why"),
                    "bottomScore": b["score"], "topScore": b["top"]["score"], "drawdown": b["index"]["drawdown"],
                    "zoneLow": b["gaugeZones"][0]["name"], "zoneMid": b["gaugeZones"][1]["name"], "zoneHigh": b["gaugeZones"][2]["name"]}
         by = {}

@@ -84,7 +84,7 @@ The barometer is two-sided and gives one reading from 0 (bearish) to 100
 (bullish) at each close.
 
 - **During a selloff** (the S&P 500 at least 5% below its one-year high) it reads
-  the *bottom signs*: twelve signs that the selloff is ending, each scored met
+  the *bottom signs*: fifteen signs that the selloff is ending, each scored met
   (1), partly (0.5) or not yet (0) and weighted. The reading is that score:
   under 35 "Too early", 35 to 64 "Forming", 65 or more "Confirmed".
 - **Otherwise** it reads the *top signs*, the mirror image (low volatility,
@@ -130,10 +130,17 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves
   into a new zone, a push alert goes to every device with alerts enabled.
-- **Hypothetical stance and paper portfolio:** each reading maps to one of five
-  stances in the S&P 500: Aggressive short under 20 (100% short), Conservative
-  short 20-34 (50% short), Neutral 35-49 (cash), Conservative long 50-64 (50%
-  long), Aggressive long 65 or more (100% long). A stance is taken only once
+- **Hypothetical stance and paper portfolio:** never short. Exposure is the
+  average of two legs. The *barometer leg* is 100% long at a reading of 65 or
+  more, 50% long from 50 to 64 and in cash below 50, and a new band takes
+  effect only after three consecutive closes in it. The *trend leg* is 100%
+  long while the S&P 500 is above its 200-day average, else in cash. The stance
+  is named Neutral (0%), Conservative long (up to 50%) or Aggressive long
+  (above 50%). These rules came from an 18-year test (2008-2026) of the six
+  signs with long histories: shorting lost money in all sixteen variants
+  tried, daily switching whipsawed, and blending with the trend rule gave the
+  best risk-adjusted result. Changing the rules bumps `Engine.HIST_V`, which
+  restarts the live history and paper portfolios. A stance is taken only once
   60% of the active side's weights are measured. Two $1,000 paper portfolios, one in the S&P 500 and one in the
   Nasdaq-100, each earn their index's move each session times the exposure set
   at the previous close, and are shown against $1,000 held in that index, with the share of sessions in
