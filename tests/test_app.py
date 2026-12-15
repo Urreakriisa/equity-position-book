@@ -1000,6 +1000,11 @@ def test_social_sentiment_index(client):
     assert so.tally(["B"] * 10 + ["S"] * 5 + ["N"] * 50)["index"] is None          # too few took a side
     assert so.parse_labels('Here: ["B", "s", "x", "N", "p", "E"]', 6) == ["B", "S", "N", "N", "P", "E"]
     assert so.parse_labels(["B", "S", "N"], 3) == ["B", "S", "N"]                  # the tool's answer arrives as a list
+    numbered = [{"n": i, "label": "B"} for i in range(1, 51)] + [{"n": 51, "label": "S"}]      # one entry too many: ignored
+    assert so.parse_labels(numbered, 50) == ["B"] * 50
+    assert so.parse_labels([{"n": i, "label": "E"} for i in range(1, 50)], 50) == ["E"] * 49 + ["N"]   # one missing: neither
+    with pytest.raises(so.SocialError):
+        so.parse_labels([{"n": i, "label": "B"} for i in range(1, 30)], 50)
     assert so.parse_labels('Post [1] is spam. Labels: ["B","N"]', 2) == ["B", "N"]
     with pytest.raises(so.SocialError):
         so.parse_labels('["B","S"]', 3)

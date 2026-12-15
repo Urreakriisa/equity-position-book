@@ -389,6 +389,8 @@ class Engine:
             if (i + 1) % 25 == 0:
                 await asyncio.to_thread(self.store.put, "baro:pc", {"c": dict(sorted(series.items())[-self.PC_KEEP:]), "at": time.time()})
             await asyncio.sleep(self.breadth_pause)
+        if not got and len(todo) == 1:
+            feed["ok"] = time.time()            # only the newest session is missing: it is published a day late
         if got:
             await asyncio.to_thread(self.store.put, "baro:pc", {"c": dict(sorted(series.items())[-self.PC_KEEP:]), "at": time.time()})
             await asyncio.to_thread(self.barometer_tick)
