@@ -46,17 +46,6 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
     <div id="line"></div>
     <p class="note" id="lineNote"></p>
   </section>
-  <section class="card" id="book" hidden>
-    <h2>Hypothetical $1,000 paper portfolios</h2>
-    <div class="k" id="kpis"></div>
-    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Close</th><th>Stance set</th><th class="num">Reading</th><th class="num">S&amp;P 500 portfolio</th><th class="num">Nasdaq-100 portfolio</th></tr></thead><tbody id="bookRows"></tbody></table></div>
-    <p class="note">Never short. Exposure is the average of two legs. The barometer leg is 100% long at a reading of 65 or more, 50% long from 50 to 64 and in cash below 50, and a new band takes effect only after three closes in a row in it. The trend leg is 100% long while the S&amp;P 500 is above its 200-day average and in cash below it. The stance is Neutral at 0%, Conservative long up to 50% and Aggressive long above that. Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, dividends or interest are counted.</p>
-  </section>
-  <section class="card" id="back" hidden>
-    <h2>Backtest: $1,000 following the stance</h2>
-    <div class="scroll"><table><thead><tr><th>Window</th><th>Index</th><th class="num">Following the stance</th><th class="num">Buy and hold</th><th class="num w">Worst drop</th></tr></thead><tbody id="backRows"></tbody></table></div>
-    <p class="note">A backtest, not a track record. Past stances come from readings reconstructed from stored data, which leave out a few signs that have no history. The rules were written after this selloff began, and the period holds one rally and one selloff. No trading costs, dividends or interest. The live paper portfolios above are the honest test.</p>
-  </section>
   <section class="card" id="social" hidden>
     <h2>Social sentiment index (X)</h2>
     <div class="k" id="socK"></div>
@@ -65,6 +54,12 @@ details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-w
   <section class="card" id="signs" hidden>
     <h2 id="signsH">The signs being read now</h2>
     <div class="scroll"><table><thead><tr><th>Sign</th><th>Reading</th><th>Status</th><th class="num w">Weight</th></tr></thead><tbody id="rows"></tbody></table></div>
+  </section>
+  <section class="card" id="book" hidden>
+    <h2>Hypothetical $1,000 paper portfolios</h2>
+    <p id="vs" style="margin:0 0 12px"></p>
+    <div class="k" id="kpis"></div>
+    <div class="scroll" style="margin-top:12px"><table><thead><tr><th>Close</th><th>Stance set</th><th class="num">Reading</th><th class="num">S&amp;P 500 portfolio</th><th class="num">Nasdaq-100 portfolio</th></tr></thead><tbody id="bookRows"></tbody></table></div>
   </section>
   <details class="card" id="other" hidden>
     <summary id="otherH">The other side, for reference</summary>
@@ -148,13 +143,12 @@ async function load(){
     kpi(K,'Tracked since',day(a.date),`${bk.length} close${bk.length>1?'s':''}; each started with $1,000`);
     const tb=$('bookRows');tb.replaceChildren();
     for(const r of bk.slice(-15).reverse()){const tr=el('tr');tr.append(el('td',null,day(r.date)),el('td',null,r.stance),el('td','num',r.reading),el('td','num',usd(r.portfolio)),el('td','num',usd(r.ndxPortfolio)));tb.append(tr)}
+    const d1=(x,y,nm)=>Math.abs(x-y)<0.005?`level with the ${nm}`:`${x>y?'ahead of':'behind'} the ${nm} by ${usd(Math.abs(x-y))}`;
+    let t=bk.length>1?`Since ${day(a.date)} the stance is ${d1(z.portfolio,z.buyAndHold,'S&P 500')} and ${d1(z.ndxPortfolio,z.ndxBuyAndHold,'Nasdaq-100')}. `:'The portfolios have just started, so there is nothing to compare yet. ';
+    const T=(f.backtest||[]).filter(w=>w.asked<=60).pop();
+    if(T)t+=`Over the previous ${T.sessions} sessions, rebuilt from stored data, the same rules would have finished ${T.indexes.map(x=>`${x.value>=x.bench?'ahead of':'behind'} the ${x.name}`).join(' and ')}.`;
+    $('vs').textContent=t;
     $('book').hidden=false;
-  }
-  if((f.backtest||[]).length){
-    const tb=$('backRows'),p1=v=>(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%';tb.replaceChildren();
-    for(const w of f.backtest)for(const x of w.indexes){const tr=el('tr'),a=el('td',null,`${w.sessions} sessions`);a.append(el('span',null,'since '+day(w.since)));
-      tr.append(a,el('td',null,x.name),el('td','num '+(x.ret>=0?'up':'dn'),`${usd(x.value)} (${p1(x.ret)})`),el('td','num',`${usd(x.bench)} (${p1(x.benchRet)})`),el('td','num w',p1(x.drawdown)));tb.append(tr)}
-    $('back').hidden=false;
   }
   const s=f.social;
   if(s&&s.latest){
