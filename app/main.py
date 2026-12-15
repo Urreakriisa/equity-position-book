@@ -255,7 +255,7 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
         need(request)
         return await asyncio.to_thread(engine.ideas)
 
-    # ---- market-bottom barometer --------------------------------------------
+    # ---- market barometer --------------------------------------------
     @app.get("/api/barometer")
     async def api_barometer(request: Request):
         need(request)

@@ -78,7 +78,10 @@ holdings; the weekly screen adds up to about 35 a minute while it runs. Set
 (no positions and no messages), which is the quickest way to see whether an
 Alpha Vantage endpoint is missing from the plan.
 
-## Market bottom barometer (the Barometer tab)
+## Market barometer (the Barometer tab)
+
+The barometer measures the bottom side only for now; signs of a market top are
+not built yet.
 
 Eleven signs that a market selloff is ending, each scored at the close as met
 (1), partly (0.5) or not yet (0), weighted and combined into one reading from
@@ -110,9 +113,9 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   short 20-34 (50% short), Neutral 35-49 (cash), Conservative long 50-64 (50%
   long), Aggressive long 65 or more (100% long). A stance is taken only during
   a selloff (the index at least 5% below its one-year high; otherwise Neutral)
-  and only once 60% of the weights are measured. A $1,000 paper portfolio earns
-  the index's move each session times the exposure set at the previous close,
-  and is shown against $1,000 held in the index, with the share of sessions in
+  and only once 60% of the weights are measured. Two $1,000 paper portfolios, one in the S&P 500 and one in the
+  Nasdaq-100, each earn their index's move each session times the exposure set
+  at the previous close, and are shown against $1,000 held in that index, with the share of sessions in
   which a position paid. No costs, dividends or interest are counted. It is a
   test of the barometer, not advice. The push alert fires when the stance changes.
 - `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).

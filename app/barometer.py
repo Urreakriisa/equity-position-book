@@ -1,4 +1,4 @@
-"""Market-bottom barometer: eleven signs that a market selloff is ending,
+"""Market barometer. Today it scores the bottom side only: eleven signs that a market selloff is ending,
 each scored 0 (not yet), 0.5 (partly) or 1 (met), combined into one 0-100 reading.
 
 The signs come in the order they tend to appear:
@@ -25,6 +25,8 @@ STANCES = ((65, "Aggressive long", 1.0), (50, "Conservative long", 0.5), (35, "N
 CORRECTION = 5.0           # a selloff: the index at least this many % below its one-year high
 MIN_COVERAGE = 60          # % of the weights that must be measured before a stance is taken
 BOOK_START = 1000.0
+# The same stance is paper-traded in each of these indexes: (code, name)
+BOOK_INDEXES = (("SPX", "S&P 500"), ("NDX", "Nasdaq-100"))
 GROUPS = (("capitulation", "Capitulation", "Sellers are exhausted"),
           ("internals", "Internals", "Fewer stocks are falling"),
           ("rates", "Rates and credit", "The pressure eases"),

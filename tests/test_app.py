@@ -872,6 +872,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
         for s in eng.etfs() + ["KBE", "SOXX"]:
             await eng._ensure_history(s)
         await eng._fresh("idx", "SPX", 0, eng._load_index)
+        await eng._fresh("idx", "NDX", 0, eng._load_index)
         for code in eng.market:
             await eng._fresh("fs", code, 0, eng._load_market)
     asyncio.run(feeds())
@@ -890,6 +891,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert b["stance"]["name"] in [x["name"] for x in b["stances"]] and [x["exposure"] for x in b["stances"]] == [-1.0, -0.5, 0.0, 0.5, 1.0]
     assert b["book"]["since"] == days[-1] and b["book"]["value"] == 1000.0 and b["book"]["sessions"] == 0 and len(b["book"]["rows"]) == 1
     assert b["stanceRules"] == {"correction": 5.0, "minCoverage": 60}
+    assert [(k["code"], k["name"], k["value"], k["since"]) for k in b["books"]] == [("SPX", "S&P 500", 1000.0, days[-1]), ("NDX", "Nasdaq-100", 1000.0, days[-1])]
     assert client.get("/healthz").json()["feeds"]["bd"] == "ok" and client.get("/healthz").json()["feeds"]["fs"] == "ok"
 
     # hand-entered readings: edit access only, validated, clearable
@@ -920,6 +922,10 @@ def test_barometer_through_the_engine(client, monkeypatch):
     move = px[days[-1]] / px[spx_days[-3]] - 1
     assert bk["since"] == spx_days[-3] and bk["sessions"] == 1 and abs(bk["value"] - 1000 * (1 + other["exposure"] * move)) < 0.011
     assert abs(bk["bench"] - 1000 * (1 + move)) < 0.011 and bk["right"] + bk["wrong"] == 1 and bk["changes"] == 1
+    ndx, nq = client.get("/api/barometer").json()["books"][1], eng._index_closes("NDX")
+    nmove = nq[days[-1]] / nq[spx_days[-3]] - 1
+    assert ndx["code"] == "NDX" and ndx["sessions"] == 1 and abs(ndx["value"] - 1000 * (1 + other["exposure"] * nmove)) < 0.011
+    assert abs(ndx["bench"] - 1000 * (1 + nmove)) < 0.011 and nq[days[-1]] > 3 * px[days[-1]]      # its own index level, not the S&P's
     st = client.get("/api/state").json()
     assert not any(e.get("kind") == "barometer" for e in st["alertEvents"])
     page = client.get("/").text

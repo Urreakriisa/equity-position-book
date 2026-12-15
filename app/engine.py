@@ -344,7 +344,7 @@ class Engine:
         weights = await self.av.etf_weights(sym)
         return {"symbols": list(weights), "weights": weights}
 
-    # ---- market-bottom barometer ------------------------------------------------
+    # ---- market barometer ------------------------------------------------
     async def _load_market(self, code):
         return {"c": await self.market_source(code)}
 
@@ -407,13 +407,16 @@ class Engine:
             self.store.put("baro:breadth", {**out, "at": time.time()})
         return out
 
-    def _spx_closes(self) -> dict[str, float]:
-        """S&P 500 closes from FRED, plus the latest session scaled from SPY when FRED is a day behind."""
-        closes = dict((self.store.get("idx:SPX") or {}).get("c") or {})
-        cl = self.close_level("SPX") if closes else None
+    def _index_closes(self, code: str) -> dict[str, float]:
+        """An index's closes from FRED, plus the latest session scaled from its ETF when FRED is a day behind."""
+        closes = dict((self.store.get(f"idx:{code}") or {}).get("c") or {})
+        cl = self.close_level(code) if closes else None
         if cl and cl["date"] and cl["date"] > max(closes):
             closes[cl["date"]] = round(cl["level"], 2)
         return closes
+
+    def _spx_closes(self) -> dict[str, float]:
+        return self._index_closes("SPX")
 
     def barometer_manual(self) -> dict:
         return (self.store.get("baro:manual") or {}).get("values") or {}
@@ -472,6 +475,9 @@ class Engine:
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
                 "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE},
                 "book": barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._spx_closes()),
+                "books": [{"code": code, "name": name,
+                           **barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._index_closes(code))}
+                          for code, name in barometer.BOOK_INDEXES],
                 "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
                             "loaded": loaded, "series": series},
                 "feeds": {k: self.feed_status()[k] for k in ("fs", "bd", "idx", "etf")}}
