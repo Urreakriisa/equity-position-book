@@ -19,7 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import afterhours, barometer, build
+from . import afterhours, barometer, build, social
 from .av import AlphaVantage, AVError
 from .engine import PRESET_WATCH, Engine
 from .push import Push, clean_subscription
@@ -54,6 +54,9 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
     # stored readings stay in place; while off, nothing is fetched for it.
     indexes_on = env.get("INDEXES_PAGE", "off").strip().lower() in ("on", "1", "true", "yes")
     engine = Engine(store, av, int(env.get("QUOTE_INTERVAL", "60")), delayed, indexes=indexes_on)
+    # Social sentiment index: needs an X API token and a language-model key; without both it stays off.
+    engine.social = social.Social(env.get("X_BEARER_TOKEN", "").strip(), env.get("ANTHROPIC_API_KEY", "").strip(),
+                                  env.get("SOCIAL_MODEL", "").strip())
     # Push notifications identify the sender by a contact address: the app's own URL.
     domain = env.get("RAILWAY_PUBLIC_DOMAIN", "").strip()
     push = Push(store, env.get("VAPID_SUBJECT") or (f"https://{domain}" if domain else "https://github.com/Urreakriisa/equity-position-book"))
@@ -287,6 +290,16 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
                 raise HTTPException(400, f'{spec["label"]} must be between {spec["min"]:g} and {spec["max"]:g}')
             values[key] = x
         await asyncio.to_thread(engine.set_barometer_manual, values)
+        return await asyncio.to_thread(engine.barometer)
+
+    @app.post("/api/barometer/social/run")
+    async def run_social(request: Request):
+        """Take the social-sentiment sample for the latest finished session now (one paid X sample)."""
+        need(request, edit=True)
+        try:
+            await engine.social_pass()
+        except Exception as e:
+            raise HTTPException(502, str(e)[:200]) from None
         return await asyncio.to_thread(engine.barometer)
 
     lookups: list[float] = []

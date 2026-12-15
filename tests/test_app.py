@@ -971,3 +971,52 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert not any(e.get("kind") == "barometer" for e in st["alertEvents"])
     page = client.get("/").text
     assert 'data-tab="barometer"' in page and 'id="tab-barometer"' in page
+
+
+def test_social_sentiment_index(client):
+    """Our own X index: cleaning, tallying, label parsing, the daily pass and the run-now endpoint."""
+    import asyncio
+    from app import social as so
+
+    posts = ([{"id": i, "author_id": f"a{i}", "text": f"Stocks are going much higher from here, buying number {i}"} for i in range(40)]
+             + [{"id": 100 + i, "author_id": f"b{i}", "text": f"This market is about to crash hard, shorting it {i}"} for i in range(20)]
+             + [{"id": 200 + i, "author_id": "spam", "text": "JOIN my trading group for free signals today!! https://t.co/x"} for i in range(5)]
+             + [{"id": 300, "author_id": "c", "text": "too short"}]
+             + [{"id": 400 + i, "author_id": "busy", "text": f"Another different long thought about the market, part {i}"} for i in range(5)])
+    kept = so.clean(posts)
+    assert len(kept) == 40 + 20 + 1 + 2                    # spam collapses to one, short dropped, two per author
+    assert so.tally(["B"] * 40 + ["S"] * 20 + ["N"] * 3) == {"n": 63, "bull": 40, "bear": 20, "neither": 3, "index": 33}
+    assert so.tally(["B"] * 10 + ["S"] * 5 + ["N"] * 50)["index"] is None          # too few took a side
+    assert so.parse_labels('Here: ["B", "s", "x", "N"]', 4) == ["B", "S", "N", "N"]
+    with pytest.raises(so.SocialError):
+        so.parse_labels('["B","S"]', 3)
+    sm = so.summary([{"d": f"2026-12-{d:02d}", "index": v} for d, v in ((7, 10), (8, None), (9, -30), (10, -50))])
+    assert sm["sessions"] == 3 and sm["avg5"] == -23 and sm["needed"] == 40 and sm["scored"] is False and len(sm["history"]) == 4
+
+    class Fake(so.Social):
+        calls = 0
+        async def posts(self, day):
+            Fake.calls += 1
+            return posts
+        async def classify(self, kept):
+            return ["B" if "higher" in p["text"] else "S" if "crash" in p["text"] else "N" for p in kept]
+
+    eng = client.engine
+    assert client.get("/api/barometer").status_code == 401
+    client.post("/login", data={"password": "edit-pass"})
+    off = client.get("/api/barometer").json()["social"]
+    assert off["configured"] is False and off["sessions"] == 0 and off["latest"] is None and not eng.social_due()
+    assert client.post("/api/barometer/social/run").status_code == 502         # no keys: nothing is sampled
+    eng.social = Fake("x-token", "llm-key")
+    assert eng.social_due()
+    b = client.post("/api/barometer/social/run").json()
+    row = b["social"]["latest"]
+    assert row == {"d": row["d"], "fetched": 71, "n": 63, "bull": 40, "bear": 20, "neither": 3, "index": 33, "model": so.MODEL}
+    assert b["social"]["sessions"] == 1 and b["social"]["configured"] and not eng.social_due() and Fake.calls == 1
+    assert len(b["signals"]) == 12 and len(b["top"]["signals"]) == 12          # shown, not scored
+    stored = json.dumps(eng.store.get("soc:hist"))
+    assert "x-token" not in stored and "llm-key" not in stored and "crash" not in stored    # counts only
+    assert eng.feed_status()["soc"] == "ok"
+    view = TestClient(client.app, follow_redirects=False)
+    view.post("/login", data={"password": "view-pass"})
+    assert view.post("/api/barometer/social/run").status_code == 403

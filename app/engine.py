@@ -8,7 +8,7 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import afterhours, analytics, barometer, build, econ, fred, ideas
+from . import afterhours, analytics, barometer, build, econ, fred, ideas, social
 from .av import AVError
 from .store import Store
 
@@ -28,7 +28,7 @@ WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
          "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
-         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth"}
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
 BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
@@ -65,6 +65,8 @@ class Engine:
         self.indexes = indexes          # the after-hours index page and its background rebuild
         self.breadth_pause = 0.3        # seconds between stocks in the daily breadth pass
         self._breadth_tried = 0.0
+        self.social = None              # app.social.Social, set when both API keys are configured
+        self._social_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
         self._failed: dict[str, float] = {}
@@ -91,7 +93,8 @@ class Engine:
         if self.av is None:
             return
         self._tasks = [asyncio.create_task(self._quote_loop()), asyncio.create_task(self._slow_loop()),
-                       asyncio.create_task(self._universe_loop()), asyncio.create_task(self._breadth_loop())]
+                       asyncio.create_task(self._universe_loop()), asyncio.create_task(self._breadth_loop()),
+                       asyncio.create_task(self._social_loop())]
         if self.indexes:
             self._tasks.append(asyncio.create_task(self._extended_loop()))
 
@@ -365,6 +368,52 @@ class Engine:
                 log.exception("breadth loop")
             await asyncio.sleep(600)
 
+    # ---- social sentiment index (X) ------------------------------------------
+    async def _social_loop(self):
+        """Once per session, after the close: sample X and classify the posts."""
+        await asyncio.sleep(150)
+        while True:
+            try:
+                if self.social_due():
+                    await self.social_pass()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                log.exception("social loop")
+            await asyncio.sleep(900)
+
+    def social_items(self) -> list[dict]:
+        return (self.store.get("soc:hist") or {}).get("items") or []
+
+    def social_due(self) -> bool:
+        if not (self.social and self.social.ready):
+            return False
+        have = max((h["d"] for h in self.social_items()), default="")
+        return have < last_session() and time.time() - self._social_tried > 3 * 3600      # a failed pass is retried, not hammered
+
+    async def social_pass(self) -> dict:
+        """One paid sample for the latest finished session. Stores counts only."""
+        if not (self.social and self.social.ready):
+            raise social.SocialError("X_BEARER_TOKEN and ANTHROPIC_API_KEY are not both set")
+        self._social_tried, day = time.time(), last_session()
+        feed = self.feeds.setdefault("soc", {})
+        try:
+            row = await self.social.reading(day)
+        except Exception as e:
+            feed["failed"], feed["error"] = time.time(), str(e)[:200]
+            log.warning("social sentiment: %s", e)
+            raise
+        feed["ok"] = time.time()
+        items = [h for h in self.social_items() if h["d"] != day] + [row]
+        self.store.put("soc:hist", {"items": sorted(items, key=lambda h: h["d"])[-400:], "at": time.time()})
+        return row
+
+    def social_view(self) -> dict:
+        f = self.feeds.get("soc") or {}
+        return {**social.summary(self.social_items()), "configured": bool(self.social and self.social.ready),
+                "error": f.get("error") if f.get("failed", 0) > f.get("ok", 0) else None,
+                "sample": social.SAMPLE, "minSided": social.MIN_SIDED}
+
     def breadth_due(self) -> bool:
         have = (self.store.get("baro:breadth") or {}).get("end") or ""
         now = now_ny()
@@ -484,6 +533,7 @@ class Engine:
                 "books": [{"code": code, "name": name,
                            **barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._index_closes(code))}
                           for code, name in barometer.BOOK_INDEXES],
+                "social": self.social_view(),
                 "breadth": {"end": br.get("end"), "stocks": br.get("stocks"), "members": len(members),
                             "loaded": loaded, "series": series},
                 "feeds": {k: self.feed_status()[k] for k in ("fs", "bd", "idx", "etf")}}

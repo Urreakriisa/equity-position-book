@@ -386,6 +386,10 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div class="pb" id="baroM"></div>
     </section>
     <section class="panel">
+      <div class="ph"><h2>Social sentiment index (X)</h2><span class="mut" style="font-size:12px">Our own index; collecting, not scored yet</span></div>
+      <div class="pb" id="baroSoc"></div>
+    </section>
+    <section class="panel">
       <div class="ph"><h2>History</h2><span class="mut" style="font-size:12px">One reading per session</span></div>
       <div class="pb" id="baroH"></div>
       <p class="note" id="baroNote" style="margin:0;padding:0 16px 14px"></p>
@@ -894,6 +898,19 @@ function baroBook(B,width){
   h+=`<p class="note" style="margin:0;padding:12px 16px">Hypothetical, for testing the barometer, not a recommendation to trade. One stance, set by the reading, is applied to each index separately with its own $${(KS[0].start||1000).toLocaleString('en-US')}: ${rules}. During a selloff (the S&amp;P 500 at least ${sr.correction}% below its one-year high) the reading is the bottom score; otherwise it is 100 minus the top score. No stance is taken until ${sr.minCoverage}% of the weights are measured. Each session a portfolio earns its index's move times the exposure set at the previous close. No trading costs, borrowing costs, dividends or interest on cash are counted, and a real trade would fill at the next open, not at the close.</p>`;
   return h;
 }
+function baroSocial(X){
+  if(!X)return'';
+  const L=X.latest,sign=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v);
+  let h=`<div class="baroK"><div><div class="mut" style="font-size:12px">Latest session</div><div class="num" style="font-size:22px">${sign(L&&L.index)}</div><div class="mut" style="font-size:12px">${L?esc(L.d):'No sample yet'}</div></div>
+  <div><div class="mut" style="font-size:12px">5-session average</div><div class="num" style="font-size:22px">${sign(X.avg5)}</div><div class="mut" style="font-size:12px">−100 all bearish, +100 all bullish</div></div>
+  <div><div class="mut" style="font-size:12px">Sessions collected</div><div class="num" style="font-size:22px">${X.sessions} of ${X.needed}</div><div class="mut" style="font-size:12px">needed before it is scored</div></div></div>`;
+  if(L)h+=`<p class="baroP mut">${esc(L.d)}: ${L.n} posts classified from ${L.fetched} sampled. ${L.bull} bullish, ${L.bear} bearish, ${L.neither} neither.${L.index==null?` Fewer than ${X.minSided} took a side, so the day has no index.`:''}</p>`;
+  if(!X.configured)h+='<p class="baroP">Not running: set X_BEARER_TOKEN and ANTHROPIC_API_KEY in the Railway variables, then redeploy.</p>';
+  else if(X.error)h+=`<p class="baroP">Latest attempt failed: ${esc(X.error)}</p>`;
+  if(X.configured&&S.canWrite)h+=`<p class="baroP"><button type="button" id="baroSocRun">Sample now</button> <span class="mut" style="font-size:12px" id="baroSocMsg">Reads about ${X.sample} posts from X (about $1.50).</span></p>`;
+  h+=`<p class="baroP mut">A contrarian reading: extreme bearishness belongs with market lows, extreme bullishness with highs. It is not part of the barometer's score yet. An index we build ourselves has no history, so what counts as extreme is unknown until ${X.needed} sessions are in. Each session about ${X.sample} posts mentioning the market are sampled across the trading day and classed by a language model; only the counts are kept.</p>`;
+  return h;
+}
 function rBaro(M){
   const B=S.baro;
   if(!B){$('baroS').textContent=S.baroErr||'Loading the barometer…';return;}
@@ -906,6 +923,11 @@ function rBaro(M){
   $('baroS').textContent=s;
   $('baroTop').innerHTML=baroTop(B);
   $('baroBk').innerHTML=baroBook(B,$('baroBk').clientWidth-32);
+  $('baroSoc').innerHTML=baroSocial(B.social);
+  const run=$('baroSocRun');
+  if(run)run.onclick=async()=>{run.disabled=true;$('baroSocMsg').textContent='Sampling and classifying; this takes about a minute…';
+    try{const r=await fetch('/api/barometer/social/run',{method:'POST'});const j=await r.json();if(!r.ok)throw new Error(j.detail||'failed');S.baro=j;rBaro(M);}
+    catch(e){run.disabled=false;$('baroSocMsg').textContent='Failed: '+e.message;}};
   const top=B.side==='top';
   $('baroT').innerHTML=baroTable(B,top?B.top:B,top?B.topGroups:B.groups);
   $('baroT2').innerHTML=baroTable(B,top?B:B.top,top?B.groups:B.topGroups);

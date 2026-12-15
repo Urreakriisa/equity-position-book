@@ -127,6 +127,16 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   which a position paid. No costs, dividends or interest are counted. It is a
   test of the barometer, not advice. The push alert fires when the stance changes.
 - `/healthz` reports the two feeds as `fs` (FRED market series) and `bd` (breadth).
+- **Social sentiment index (X):** our own index, built once per session after
+  the close. About 300 posts mentioning the market are sampled across the
+  trading day from X's recent-search API (pay-per-use, $0.005 a post, about
+  $1.50 a session), de-duplicated, and classed bullish, bearish or neither by
+  a language model (Anthropic Messages API). Index = 100 x (bullish - bearish)
+  / (bullish + bearish). Only the counts are stored. It needs `X_BEARER_TOKEN`
+  and `ANTHROPIC_API_KEY` in the Railway variables (`SOCIAL_MODEL` optionally
+  names the classifier model) and stays off without them. It is shown on the
+  tab but **not scored**: thresholds can only be set from its own history, so
+  it collects 40 sessions first. `/healthz` reports it as `soc`.
 - **Public feed:** `GET /api/barometer/feed` needs no sign-in and returns the
   reading, every sign of both sides and the paper portfolios as three small
   tables, with check totals. It carries market data and the typed-in survey
