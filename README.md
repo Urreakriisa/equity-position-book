@@ -131,8 +131,12 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   the close. About 300 posts mentioning the market are sampled across the
   trading day from X's recent-search API (pay-per-use, $0.005 a post, about
   $1.50 a session), de-duplicated, and classed bullish, bearish or neither by
-  a language model (Anthropic Messages API). Index = 100 x (bullish - bearish)
-  / (bullish + bearish). Only the counts are stored. It needs `X_BEARER_TOKEN`
+  a language model (Anthropic Messages API) with five labels: panic, bearish,
+  neither, bullish, euphoric. Index = 100 x (bullish - bearish) / (bullish +
+  bearish), with the extremes counted on their side and also reported alone.
+  The search words are topics only (never mood words such as "crash"), and
+  posts with links are left out. Changing the query or labels bumps
+  `social.VERSION`, which starts a new history. Only the counts are stored. It needs `X_BEARER_TOKEN`
   and `ANTHROPIC_API_KEY` in the Railway variables (`SOCIAL_MODEL` optionally
   names the classifier model) and stays off without them. It is shown on the
   tab but **not scored**: thresholds can only be set from its own history, so

@@ -989,14 +989,18 @@ def test_social_sentiment_index(client):
              + [{"id": 400 + i, "author_id": "busy", "text": f"Another different long thought about the market, part {i}"} for i in range(5)])
     kept = so.clean(posts)
     assert len(kept) == 40 + 20 + 1 + 2                    # spam collapses to one, short dropped, two per author
-    assert so.tally(["B"] * 40 + ["S"] * 20 + ["N"] * 3) == {"n": 63, "bull": 40, "bear": 20, "neither": 3, "index": 33}
+    assert so.tally(["B"] * 40 + ["S"] * 20 + ["N"] * 3) == {"n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0, "index": 33, "v": so.VERSION}
+    ext = so.tally(["P"] * 30 + ["S"] * 20 + ["B"] * 5 + ["E"] * 5 + ["N"] * 40)           # the extremes count toward their side
+    assert (ext["bear"], ext["bull"], ext["panic"], ext["euphoric"], ext["index"]) == (50, 10, 30, 5, -67)
+    assert all(len(q) <= 512 for q in so.QUERIES) and not any(w in so.TOPICS.lower() for w in ("crash", "rally", "bull", "bear"))
     assert so.tally(["B"] * 10 + ["S"] * 5 + ["N"] * 50)["index"] is None          # too few took a side
-    assert so.parse_labels('Here: ["B", "s", "x", "N"]', 4) == ["B", "S", "N", "N"]
+    assert so.parse_labels('Here: ["B", "s", "x", "N", "p", "E"]', 6) == ["B", "S", "N", "N", "P", "E"]
     assert so.parse_labels(["B", "S", "N"], 3) == ["B", "S", "N"]                  # the tool's answer arrives as a list
     assert so.parse_labels('Post [1] is spam. Labels: ["B","N"]', 2) == ["B", "N"]
     with pytest.raises(so.SocialError):
         so.parse_labels('["B","S"]', 3)
-    sm = so.summary([{"d": f"2026-12-{d:02d}", "index": v} for d, v in ((7, 10), (8, None), (9, -30), (10, -50))])
+    sm = so.summary([{"d": "2026-12-04", "index": 90, "v": 1}]             # an older method's session is not counted
+                    + [{"d": f"2026-12-{d:02d}", "index": v, "v": so.VERSION} for d, v in ((7, 10), (8, None), (9, -30), (10, -50))])
     assert sm["sessions"] == 3 and sm["avg5"] == -23 and sm["needed"] == 40 and sm["scored"] is False and len(sm["history"]) == 4
 
     class Fake(so.Social):
@@ -1017,7 +1021,8 @@ def test_social_sentiment_index(client):
     assert eng.social_due()
     b = client.post("/api/barometer/social/run").json()
     row = b["social"]["latest"]
-    assert row == {"d": row["d"], "fetched": 71, "n": 63, "bull": 40, "bear": 20, "neither": 3, "index": 33, "model": so.MODEL}
+    assert row == {"d": row["d"], "fetched": 71, "n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0,
+                   "index": 33, "v": so.VERSION, "model": so.MODEL}
     assert b["social"]["sessions"] == 1 and b["social"]["configured"] and not eng.social_due() and Fake.calls == 1
     assert len(b["signals"]) == 12 and len(b["top"]["signals"]) == 12          # shown, not scored
     stored = json.dumps(eng.store.get("soc:hist"))

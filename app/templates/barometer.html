@@ -117,7 +117,7 @@ async function load(){
   const s=f.social;
   if(s&&s.latest){
     const K=$('socK'),sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v),L=s.latest;K.replaceChildren();
-    kpi(K,'Latest session',sg(L.index),`${day(L.d)}: ${L.bull} bullish, ${L.bear} bearish, ${L.neither} neither`);
+    kpi(K,'Latest session',sg(L.index),`${day(L.d)}: ${L.bull} bullish (${L.euphoric||0} euphoric), ${L.bear} bearish (${L.panic||0} in panic), ${L.neither} neither`);
     kpi(K,'5-session average',sg(s.avg5),'Smooths single-day noise');
     kpi(K,'Sessions collected',`${s.sessions} of ${s.needed}`,'needed before it is scored');
     $('social').hidden=false;

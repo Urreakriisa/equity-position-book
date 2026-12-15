@@ -904,7 +904,7 @@ function baroSocial(X){
   let h=`<div class="baroK"><div><div class="mut" style="font-size:12px">Latest session</div><div class="num" style="font-size:22px">${sign(L&&L.index)}</div><div class="mut" style="font-size:12px">${L?esc(L.d):'No sample yet'}</div></div>
   <div><div class="mut" style="font-size:12px">5-session average</div><div class="num" style="font-size:22px">${sign(X.avg5)}</div><div class="mut" style="font-size:12px">−100 all bearish, +100 all bullish</div></div>
   <div><div class="mut" style="font-size:12px">Sessions collected</div><div class="num" style="font-size:22px">${X.sessions} of ${X.needed}</div><div class="mut" style="font-size:12px">needed before it is scored</div></div></div>`;
-  if(L)h+=`<p class="baroP mut">${esc(L.d)}: ${L.n} posts classified from ${L.fetched} sampled. ${L.bull} bullish, ${L.bear} bearish, ${L.neither} neither.${L.index==null?` Fewer than ${X.minSided} took a side, so the day has no index.`:''}</p>`;
+  if(L)h+=`<p class="baroP mut">${esc(L.d)}: ${L.n} posts classified from ${L.fetched} sampled. ${L.bull} bullish (${L.euphoric||0} euphoric), ${L.bear} bearish (${L.panic||0} in panic), ${L.neither} neither.${L.index==null?` Fewer than ${X.minSided} took a side, so the day has no index.`:''}</p>`;
   if(!X.configured)h+='<p class="baroP">Not running: set X_BEARER_TOKEN and ANTHROPIC_API_KEY in the Railway variables, then redeploy.</p>';
   else if(X.error)h+=`<p class="baroP">Latest attempt failed: ${esc(X.error)}</p>`;
   if(X.configured&&S.canWrite)h+=`<p class="baroP"><button type="button" id="baroSocRun">Sample now</button> <span class="mut" style="font-size:12px" id="baroSocMsg">Reads about ${X.sample} posts from X (about $1.50).</span></p>`;

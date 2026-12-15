@@ -388,7 +388,7 @@ class Engine:
     def social_due(self) -> bool:
         if not (self.social and self.social.ready):
             return False
-        have = max((h["d"] for h in self.social_items()), default="")
+        have = max((h["d"] for h in self.social_items() if h.get("v") == social.VERSION), default="")
         return have < last_session() and time.time() - self._social_tried > 3 * 3600      # a failed pass is retried, not hammered
 
     async def social_pass(self) -> dict:
