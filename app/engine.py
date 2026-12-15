@@ -523,6 +523,32 @@ class Engine:
         self.store.put("baro:manual", {"values": cur})
         self.barometer_tick()
 
+    def barometer_trend(self, n: int = 120) -> list[dict]:
+        """The reading by session for the trend chart: readings recorded live, preceded by readings
+        reconstructed for earlier sessions from the stored series (est: True). A reconstruction leaves
+        out what has no history (earnings estimates, hand-entered surveys, and breadth before its
+        60-session record), and it never feeds the paper portfolios, which stay live-only."""
+        live = (self.store.get("baro:hist") or {}).get("items") or []
+        spx, done = self._spx_closes(), last_session()
+        first = live[0]["d"] if live else "9999"
+        days = [d for d in sorted(spx) if d <= done and d < first][-n:]
+        br, pc = self.store.get("baro:breadth") or None, self.pc_series()
+        key = (first, len(days), days[-1] if days else "", (br or {}).get("end"), len(pc))
+        if self._cache.get("trend", (None,))[0] != key:
+            mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") or {} for code in fred.MARKET}
+            rows = {name: (self.store.get(f"hist:{etf}") or {}).get("rows") or [] for name, etf in LEADERS.items()}
+            upto = lambda s, d: {k: v for k, v in s.items() if k <= d}
+            back = []
+            for d in days:
+                k = sum(1 for x in (br or {}).get("dates") or [] if x <= d)
+                b = {**br, **{f: br[f][:k] for f in ("above50", "lows", "upvol")}} if br and k else None
+                r = barometer.score(upto(spx, d), upto(mkt["VIX"], d), upto(mkt["UST2"], d), upto(mkt["HY"], d), b,
+                                    {name: [x[4] for x in rs if x[0] <= d] for name, rs in rows.items()}, None, None, d, pc)
+                if r["bull"] is not None and r["bullCoverage"] >= 50:
+                    back.append({"d": d, "score": r["bull"], "side": r["side"], "cov": r["bullCoverage"], "est": True})
+            self._cache["trend"] = (key, back)
+        return self._cache["trend"][1] + [{"d": h["d"], "score": h["score"], "side": h.get("side"), "cov": h.get("cov"), "est": False} for h in live]
+
     def barometer_now(self) -> dict:
         mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
         done = last_session()
@@ -569,6 +595,7 @@ class Engine:
                 "topGroups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.TOP_GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": (self.store.get("baro:hist") or {}).get("items") or [],
+                "trend": self.barometer_trend(),
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
                 "stanceRules": {"correction": barometer.CORRECTION, "minCoverage": barometer.MIN_COVERAGE},
                 "book": barometer.book((self.store.get("baro:hist") or {}).get("items") or [], self._spx_closes()),
@@ -610,6 +637,7 @@ class Engine:
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed")},
+                "history": [{"d": h["d"], "reading": h["score"], "est": h["est"]} for h in b["trend"]],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
                            "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
                            "spxPortfolio": book[-1]["portfolio"] if book else None,

@@ -924,7 +924,10 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "verify"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "verify"}
+    assert f["history"][-1] == {"d": days[-1], "reading": b["bull"], "est": False} and len(f["history"]) > 30
+    assert all(h["est"] and 0 <= h["reading"] <= 100 for h in f["history"][:-1]) and [h["d"] for h in f["history"]] == sorted(h["d"] for h in f["history"])
+    assert b["trend"][-1]["est"] is False and len(b["history"]) == 1 and len(b["books"][0]["rows"]) == 1      # reconstruction never reaches the paper portfolios
     assert len(f["signals"]) == 24 and {x["side"] for x in f["signals"]} == {"bottom", "top"} and f["verify"]["signals"] == 24
     page = anon.get("/barometer")
     assert page.status_code == 200 and "Market barometer" in page.text and "/api/barometer/feed" in page.text

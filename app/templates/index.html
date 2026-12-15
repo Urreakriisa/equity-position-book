@@ -390,7 +390,7 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div class="pb" id="baroM"></div>
     </section>
     <section class="panel">
-      <div class="ph"><h2>History</h2><span class="mut" style="font-size:12px">One reading per session</span></div>
+      <div class="ph"><h2>Trend</h2><span class="mut" style="font-size:12px">The reading at each close</span></div>
       <div class="pb" id="baroH"></div>
       <p class="note" id="baroNote" style="margin:0;padding:0 16px 14px"></p>
     </section>
@@ -838,16 +838,25 @@ function baroGauge(score,zones){
   if(score!=null){const p=pt(score,R-16);g+=`<line x1="${cx}" y1="${cy}" x2="${p[0]}" y2="${p[1]}" stroke="var(--ink)" stroke-width="4" stroke-linecap="round"/><circle cx="${cx}" cy="${cy}" r="8" fill="var(--ink)"/>`;}
   return`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Barometer reading ${score==null?'not available':score+' out of 100'}" style="max-width:100%;height:auto">${g}</svg>`;
 }
-function baroLine(items,zones,width){
-  if(items.length<2)return'<p class="note" style="margin:0">History builds one reading per session. The line appears after the second session.</p>';
-  const W=Math.max(280,Math.min(820,Math.round(width||680))),H=W<420?150:180,L=30,Rt=8,T=8,B=22,x=i=>L+(W-L-Rt)*i/(items.length-1),y=v=>T+(H-T-B)*(1-v/100);
+function baroLine(all,zones,width){
+  const n=S.baroRange||60,items=n==='all'?all:all.slice(-n);
+  const btn=['30','60','120','all'].map(k=>`<button type="button" class="${String(n)===k?'primary':'ghost'}" data-baro-range="${k}" style="padding:3px 10px;font-size:12.5px">${k==='all'?'All':k+' days'}</button>`).join(' ');
+  const head=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px" role="group" aria-label="Sessions shown">${btn}</div>`;
+  if(items.length<2)return head+'<p class="note" style="margin:0">The line appears once two sessions are available.</p>';
+  const W=Math.max(280,Math.min(820,Math.round(width||680))),H=W<420?170:210,L=30,Rt=8,T=8,B=22,x=i=>L+(W-L-Rt)*i/(items.length-1),y=v=>T+(H-T-B)*(1-v/100);
   let g='';const cols=['--dn-bg','--warn-bg','--up-bg'],edges=zones.map(z=>z.from).concat(100);
-  zones.forEach((z,i)=>{g+=`<rect x="${L}" y="${y(edges[i+1]).toFixed(1)}" width="${W-L-Rt}" height="${(y(edges[i])-y(edges[i+1])).toFixed(1)}" fill="var(${cols[i]})"/><text x="${L+6}" y="${(y(edges[i+1])+13).toFixed(1)}" font-size="10.5" fill="var(--muted)">${esc(z.name)}</text>`;});
+  zones.forEach((z,i)=>{g+=`<rect x="${L}" y="${y(edges[i+1]).toFixed(1)}" width="${W-L-Rt}" height="${(y(edges[i])-y(edges[i+1])).toFixed(1)}" fill="var(${cols[i]})"/>`;});
   edges.forEach(v=>{g+=`<text x="${L-5}" y="${(y(v)+3.5).toFixed(1)}" text-anchor="end" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${v}</text>`;});
-  g+=`<polyline fill="none" stroke="var(--ink)" stroke-width="2" stroke-linejoin="round" points="${items.map((h,i)=>x(i).toFixed(1)+','+y(h.score).toFixed(1)).join(' ')}"/>`;
+  const pts=(a,b)=>items.slice(a,b).map((h,i)=>x(a+i).toFixed(1)+','+y(h.score).toFixed(1)).join(' ');
+  const cut=items.findIndex(h=>!h.est),k=cut<0?items.length:cut;             // sessions before k are reconstructed
+  if(k>1)g+=`<polyline fill="none" stroke="var(--muted)" stroke-width="1.8" stroke-dasharray="5 4" stroke-linejoin="round" points="${pts(0,Math.min(items.length,k+1))}"/>`;
+  if(items.length-k>1)g+=`<polyline fill="none" stroke="var(--ink)" stroke-width="2.2" stroke-linejoin="round" points="${pts(k,items.length)}"/>`;
+  items.forEach((h,i)=>{g+=`<circle cx="${x(i).toFixed(1)}" cy="${y(h.score).toFixed(1)}" r="7" fill="transparent"><title>${esc(h.d)}: ${h.score}${h.est?' (reconstructed)':''}</title></circle>`;});
   const last=items[items.length-1];g+=`<circle cx="${x(items.length-1).toFixed(1)}" cy="${y(last.score).toFixed(1)}" r="3.5" fill="var(--ink)"/>`;
   g+=`<text x="${L}" y="${H-5}" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${esc(items[0].d)}</text><text x="${W-Rt}" y="${H-5}" text-anchor="end" font-size="10.5" fill="var(--muted)" font-family="var(--mono)">${esc(last.d)}</text>`;
-  return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Barometer history from ${esc(items[0].d)} to ${esc(last.d)}, latest ${last.score}" width="${W}" height="${H}" style="max-width:100%;height:auto;display:block">${g}</svg>`;
+  const lo=Math.min(...items.map(h=>h.score)),hi=Math.max(...items.map(h=>h.score));
+  return head+`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Barometer reading from ${esc(items[0].d)} to ${esc(last.d)}, latest ${last.score}" width="${W}" height="${H}" style="max-width:100%;height:auto;display:block">${g}</svg>
+  <p class="note" style="margin:8px 0 0">Latest ${last.score}; range ${lo} to ${hi} over ${items.length} sessions.${k>0?' The dashed part is reconstructed from stored data for sessions before live tracking began: it leaves out earnings estimates, the hand-entered surveys and, further back, breadth, so treat it as approximate. The paper portfolios use live readings only.':''}</p>`;
 }
 function baroTop(B){
   const part=B.side==='top'?B.top:B,sig=part.signals,met=sig.filter(s=>s.score===1).length,half=sig.filter(s=>s.score===0.5).length,na=sig.filter(s=>s.score==null).length;
@@ -934,7 +943,8 @@ function rBaro(M){
   $('baroH1').textContent=top?'Top signs: read now':'Bottom signs: read now';
   $('baroH2').textContent=top?'Bottom signs: not read near the highs':'Top signs: not read during a selloff';
   $('baroS2').textContent=top?`Bottom score ${B.score??'—'} of 100. It takes over once the S&P 500 is 5% below its one-year high.`:`Top score ${B.top.score??'—'} of 100. It takes over once the S&P 500 is back within 5% of its one-year high, when the reading becomes 100 minus this score.`;
-  $('baroH').innerHTML=baroLine(B.history||[],B.gaugeZones,$('baroH').clientWidth-32);
+  $('baroH').innerHTML=baroLine(B.trend||[],B.gaugeZones,$('baroH').clientWidth-32);
+  $('baroH').querySelectorAll('[data-baro-range]').forEach(b=>b.onclick=()=>{S.baroRange=b.dataset.baroRange==='all'?'all':+b.dataset.baroRange;rBaro(M);});
   const m=B.manual||{},fld=(k,step,hint)=>{const x=m[k]||{};return`<label>${esc(x.label)}<span>${hint}${x.date?` Last entered ${esc(x.date)}.`:''}</span><input type="number" inputmode="decimal" step="${step}" min="${x.min}" max="${x.max}" id="baro_${k}" value="${x.value??''}" ${S.canWrite?'':'disabled'} autocomplete="off"></label>`};
   if(!document.activeElement?.id?.startsWith('baro_'))$('baroM').innerHTML=`<form class="baroF" id="baroF">${fld('aaii','0.1','Published Thursdays by AAII. Counts for 10 days.')}${fld('aaiiBulls','0.1','Same survey; used by the top signs.')}${fld('putCall','0.01','Only a fallback: put/call is now read automatically (SPY). Cboe total, counts for 6 days.')}${S.canWrite?'<button type="submit" class="primary">Save</button>':''}</form><p class="note" id="baroMS" role="status" style="margin:10px 0 0">${S.canWrite?'Leave a box empty to clear it. Until entered, the sign is left out and the score uses the remaining weights.':'You have view-only access, so these cannot be changed here.'}</p>`;
   $('baroNote').textContent='How to read it: the scale runs from 0 (bearish) to 100 (bullish). During a selloff, with the S&P 500 at least 5% below its one-year high, the reading is the bottom score: how many signs of a low are in place. Otherwise it is 100 minus the top score, so it falls as signs of a top build. Signs tend to arrive in order: sentiment and internals first, then rates and credit, then confirmation. A turn in the reading has usually come a few percent after the actual high or low, not at it. An alert is sent when the hypothetical stance changes.';

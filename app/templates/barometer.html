@@ -24,7 +24,7 @@ h1{font-size:26px;font-stretch:88%;font-weight:750;margin:0;letter-spacing:-.01e
 .scroll{overflow-x:auto} table{border-collapse:collapse;width:100%;font-size:14px} th,td{padding:9px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 thead th{font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em} tr.grp th{background:transparent;color:var(--muted);font-size:12px;padding-top:14px}
 td span{display:block;color:var(--muted);font-size:12px;margin-top:2px} td.num,th.num{text-align:right;font-family:var(--mono)} .met{color:var(--up);font-weight:700} .part{color:var(--warn);font-weight:700} .no{color:var(--dn)} .na{color:var(--muted)}
-details summary{cursor:pointer;font-weight:600} .up{color:var(--up)} .dn{color:var(--dn)}
+details summary{cursor:pointer;font-weight:600} .rng{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px} .rng button{font:inherit;font-size:12.5px;padding:3px 10px;border-radius:6px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer} .rng button[aria-pressed=true]{background:var(--ink);color:var(--surface);border-color:var(--ink)} #line svg{width:100%;height:auto;display:block} #line text{font:10.5px var(--mono);fill:var(--muted)} .up{color:var(--up)} .dn{color:var(--dn)}
 @media (max-width:560px){.w{display:none} .v{font-size:46px}}
 </style>
 </head>
@@ -39,6 +39,12 @@ details summary{cursor:pointer;font-weight:600} .up{color:var(--up)} .dn{color:v
     <div class="top"><div class="g" id="gauge"></div>
       <div class="n"><div class="v"><span id="val"></span><small> / 100</small></div><span class="chip" id="zone"></span>
         <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="asof"></p></div></div>
+  </section>
+  <section class="card" id="trend" hidden>
+    <h2>Trend: the reading at each close</h2>
+    <div class="rng" id="rng" role="group" aria-label="Sessions shown"><button type="button" data-n="30">30 days</button><button type="button" data-n="60">60 days</button><button type="button" data-n="120">120 days</button><button type="button" data-n="all">All</button></div>
+    <div id="line"></div>
+    <p class="note" id="lineNote"></p>
   </section>
   <section class="card" id="book" hidden>
     <h2>Hypothetical $1,000 paper portfolios</h2>
@@ -85,6 +91,29 @@ function signRows(tbody,rows){
     tr.append(a,b,el('td',cls[r.status]||'na',r.status),el('td','num w',r.weight));tbody.append(tr)}
 }
 function kpi(box,label,big,small,tone){const d=el('div');d.append(el('div',null,label),el('div','b'+(tone>0?' up':tone<0?' dn':''),big),el('div','s',small));box.append(d)}
+let HIST=[],RANGE=60;
+function trend(){
+  const items=RANGE==='all'?HIST:HIST.slice(-RANGE),box=$('line');
+  document.querySelectorAll('#rng button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.n===String(RANGE))));
+  box.replaceChildren();
+  if(items.length<2){$('lineNote').textContent='The line appears once two sessions are available.';return}
+  const W=Math.max(300,Math.min(820,box.clientWidth||680)),H=W<420?170:210,L=30,R=8,T=8,B=22,x=i=>L+(W-L-R)*i/(items.length-1),y=v=>T+(H-T-B)*(1-v/100);
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),add=(tag,at,text)=>{const e=document.createElementNS(ns,tag);for(const k in at)e.setAttribute(k,at[k]);if(text!=null)e.textContent=text;svg.append(e);return e};
+  svg.setAttribute('viewBox',`0 0 ${W} ${H}`);svg.setAttribute('role','img');
+  const last=items[items.length-1];svg.setAttribute('aria-label',`Barometer reading from ${items[0].d} to ${last.d}, latest ${last.reading}`);
+  [[0,35,'var(--dn)'],[35,65,'var(--warn)'],[65,100,'var(--up)']].forEach(([a,b,c])=>add('rect',{x:L,y:y(b),width:W-L-R,height:y(a)-y(b),style:`fill:${c};opacity:.13`}));
+  [0,35,65,100].forEach(v=>add('text',{x:L-5,y:y(v)+3.5,'text-anchor':'end'},v));
+  const pts=(a,b)=>items.slice(a,b).map((h,i)=>x(a+i).toFixed(1)+','+y(h.reading).toFixed(1)).join(' ');
+  const cut=items.findIndex(h=>!h.est),k=cut<0?items.length:cut;
+  if(k>1)add('polyline',{fill:'none','stroke-width':1.8,'stroke-dasharray':'5 4','stroke-linejoin':'round',points:pts(0,Math.min(items.length,k+1)),style:'stroke:var(--muted)'});
+  if(items.length-k>1)add('polyline',{fill:'none','stroke-width':2.2,'stroke-linejoin':'round',points:pts(k,items.length),style:'stroke:var(--ink)'});
+  items.forEach((h,i)=>add('circle',{cx:x(i),cy:y(h.reading),r:7,fill:'transparent'}).append(Object.assign(document.createElementNS(ns,'title'),{textContent:`${day(h.d)}: ${h.reading}${h.est?' (reconstructed)':''}`})));
+  add('circle',{cx:x(items.length-1),cy:y(last.reading),r:3.5,style:'fill:var(--ink)'});
+  add('text',{x:L,y:H-5},day(items[0].d));add('text',{x:W-R,y:H-5,'text-anchor':'end'},day(last.d));
+  box.append(svg);
+  const v=items.map(h=>h.reading);
+  $('lineNote').textContent=`Latest ${last.reading}; range ${Math.min(...v)} to ${Math.max(...v)} over ${items.length} sessions.`+(k>0?' The dashed part is reconstructed from stored data for sessions before live tracking began; it leaves out a few signs that have no history, so treat it as approximate.':'');
+}
 async function load(){
   let f;
   try{const r=await fetch('/api/barometer/feed',{cache:'no-store'});if(!r.ok)throw 0;f=await r.json()}
@@ -98,6 +127,8 @@ async function load(){
   $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% ${m.exposure>0?'long':'short'})`:' (in cash)');
   $('asof').textContent=`Close of ${day(m.asOf)}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
   $('reading').hidden=false;
+  HIST=f.history||[];
+  if(HIST.length){$('trend').hidden=false;document.querySelectorAll('#rng button').forEach(b=>b.onclick=()=>{RANGE=b.dataset.n==='all'?'all':+b.dataset.n;trend()});trend();addEventListener('resize',trend)}
   const top=m.side==='top';
   $('signsH').textContent=top?'Top signs: read now':'Bottom signs: read now';
   $('otherH').textContent=(top?`Bottom signs (score ${m.bottomScore??'—'} of 100)`:`Top signs (score ${m.topScore??'—'} of 100)`)+', for reference';
