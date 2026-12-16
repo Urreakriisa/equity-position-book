@@ -153,6 +153,34 @@ def shares(row: dict | None) -> dict:
     return {"panic": round(100 * (row.get("panic") or 0) / sided), "euphoria": round(100 * (row.get("euphoric") or 0) / sided)}
 
 
+def volume_view(rows: list[dict], sentiment: float | None = None) -> dict | None:
+    """How much the market is being talked about: the latest weekday's count of market posts against the
+    average of earlier weekdays, its change on the weekday before, and whether that change is speeding up.
+    Loud crowds go with panic or euphoria and quiet ones with apathy; the classified net sentiment says which."""
+    wk = [r for r in sorted(rows, key=lambda r: r["d"]) if r.get("base") and dt.date.fromisoformat(r["d"]).weekday() < 5]
+    if not wk:
+        return None
+    last, before = wk[-1], wk[-31:-1]
+    avg = sum(r["base"] for r in before) / len(before) if before else None
+    times = last["base"] / avg if avg else None
+    chg = lambda i: 100 * (wk[i]["base"] / wk[i - 1]["base"] - 1) if len(wk) >= 1 - i + 1 else None
+    change, prev = chg(-1), chg(-2)
+    if times is None or len(before) < 5:
+        mood = "Too little history to judge"
+    elif times >= 1.5:
+        mood = ("Loud and bearish: the mix that goes with panic" if sentiment is not None and sentiment <= -30 else
+                "Loud and bullish: the mix that goes with euphoria" if sentiment is not None and sentiment >= 30 else "Loud, with no clear lean")
+    elif times <= 0.75:
+        mood = "Quiet: apathy"
+    else:
+        mood = "Ordinary volume"
+    return {"d": last["d"], "posts": last["base"], "avg": round(avg) if avg else None, "times": round(times, 2) if times else None,
+            "change": round(change, 1) if change is not None else None,
+            "accel": round(change - prev, 1) if change is not None and prev is not None else None,
+            "weekdays": len(wk), "mood": mood,
+            "history": [{"d": r["d"], "posts": r["base"]} for r in wk[-120:]]}
+
+
 def attention_view(rows: list[dict]) -> dict:
     """Latest day's fear and greed shares of market posts, each against the average of the days before it."""
     rows = [r for r in sorted(rows, key=lambda r: r["d"]) if r.get("base")]

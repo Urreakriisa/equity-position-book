@@ -963,7 +963,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     page = anon.get("/barometer")
     assert page.status_code == 200 and "Market barometer" in page.text and "/api/barometer/feed" in page.text
     assert not any(t in page.text for t in ("/api/state", "Positions", "edit-pass")) and anon.get("/").status_code in (302, 303, 307, 401)
-    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention"}
+    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume"}
     sm = f["summary"][0]
     assert sm["reading"] == b["bull"] and sm["side"] == b["side"] and sm["stance"] == b["stance"]["name"] and sm["signs"] == (15 if b["side"] == "bottom" else 12)
     assert sm["met"] + sm["partly"] + sm["notYet"] + sm["unmeasured"] == sm["signs"] and f["verify"]["weights"] == sm["coverage"]
@@ -1085,6 +1085,15 @@ def test_social_sentiment_index(client):
     assert act["capitulation"] == {"key": "capitulation", "name": "Capitulation", "eg": "sold everything, I'm out", "per1000": 4.0, "avg": 1.0, "times": 4.0, "posts": 60}
     assert act["dip"]["times"] == 0.5 and act["excess"]["times"] is None and so.attention_view(acted)["history"][-1]["capitulation"] == 4.0
     assert all(len(q) <= 512 for q in so.ATTENTION.values())
+    # how loud the crowd is: weekdays only, against its own average, with the change and whether it is speeding up
+    wk = [{"d": d, "fear": 1, "greed": 1, "base": n} for d, n in (("2026-12-01", 50000), ("2026-12-02", 50000), ("2026-12-03", 50000), ("2026-12-04", 50000),
+          ("2026-12-05", 9000), ("2026-12-06", 9000), ("2026-12-07", 50000), ("2026-12-08", 60000), ("2026-12-09", 90000))]
+    vv = so.volume_view(wk, -45)
+    assert vv["d"] == "2026-12-09" and vv["weekdays"] == 7 and vv["avg"] == 51667 and vv["times"] == 1.74          # the weekend is left out
+    assert vv["change"] == 50.0 and vv["accel"] == 30.0 and vv["mood"].startswith("Loud and bearish") and len(vv["history"]) == 7
+    assert so.volume_view(wk, 40)["mood"].startswith("Loud and bullish") and so.volume_view(wk, None)["mood"] == "Loud, with no clear lean"
+    assert so.volume_view(wk[:-2] + [{"d": "2026-12-08", "fear": 1, "greed": 1, "base": 30000}], 0)["mood"] == "Quiet: apathy"
+    assert so.volume_view(wk[:3], 0)["mood"] == "Too little history to judge" and so.volume_view([]) is None
     async def counts():
         return rows
     eng.social.attention = counts

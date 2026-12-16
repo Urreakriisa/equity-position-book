@@ -491,6 +491,8 @@ class Engine:
         f = self.feeds.get("soc") or {}
         return {**social.summary(self.social_items()), "configured": bool(self.social and self.social.ready),
                 "attention": social.attention_view((self.store.get("soc:attn") or {}).get("items") or []),
+                "volume": social.volume_view((self.store.get("soc:attn") or {}).get("items") or [],
+                                             next((h.get("index") for h in reversed(self.social_items()) if h.get("v") == social.VERSION), None)),
                 "error": f.get("error") if f.get("failed", 0) > f.get("ok", 0) else None,
                 "sample": social.SAMPLE, "minSided": social.MIN_SIDED}
 
@@ -758,7 +760,7 @@ class Engine:
                            {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
-                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention")},
+                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
