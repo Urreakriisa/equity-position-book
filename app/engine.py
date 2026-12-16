@@ -28,7 +28,7 @@ WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
          "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
-         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey"}
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey", "attn": "Fear and greed attention (X)"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
 BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
@@ -69,6 +69,7 @@ class Engine:
         self._social_tried = 0.0
         self._pc_tried = 0.0
         self._aaii_tried = 0.0
+        self._attn_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
         self._failed: dict[str, float] = {}
@@ -419,8 +420,14 @@ class Engine:
         await asyncio.sleep(150)
         while True:
             try:
-                if self.aaii_due():
-                    await self.aaii_pass()
+                for due, run in ((self.attention_due, self.attention_pass), (self.aaii_due, self.aaii_pass)):
+                    try:
+                        if due():
+                            await run()
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass                    # already logged; one feed failing must not hold up the others
                 if self.social_due():
                     await self.social_pass()
             except asyncio.CancelledError:
@@ -455,9 +462,33 @@ class Engine:
         self.store.put("soc:hist", {"items": sorted(items, key=lambda h: h["d"])[-400:], "at": time.time()})
         return row
 
+    def attention_due(self) -> bool:
+        if not (self.social and self.social.x_token) or time.time() - self._attn_tried < 6 * 3600:
+            return False
+        have = max((r["d"] for r in (self.store.get("soc:attn") or {}).get("items") or []), default="")
+        yesterday = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
+        return have < yesterday
+
+    async def attention_pass(self) -> int:
+        """Three cheap count requests: the last week of daily fear, greed and base post counts."""
+        self._attn_tried = time.time()
+        feed = self.feeds.setdefault("attn", {})
+        try:
+            rows = await self.social.attention()
+        except Exception as e:
+            feed["failed"], feed["error"] = time.time(), str(e)[:200]
+            log.warning("fear attention: %s", e)
+            raise
+        feed["ok"] = time.time()
+        old = {r["d"]: r for r in (self.store.get("soc:attn") or {}).get("items") or []}
+        old.update({r["d"]: r for r in rows})
+        await asyncio.to_thread(self.store.put, "soc:attn", {"items": sorted(old.values(), key=lambda r: r["d"])[-400:], "at": time.time()})
+        return len(rows)
+
     def social_view(self) -> dict:
         f = self.feeds.get("soc") or {}
         return {**social.summary(self.social_items()), "configured": bool(self.social and self.social.ready),
+                "attention": social.attention_view((self.store.get("soc:attn") or {}).get("items") or []),
                 "error": f.get("error") if f.get("failed", 0) > f.get("ok", 0) else None,
                 "sample": social.SAMPLE, "minSided": social.MIN_SIDED}
 
@@ -725,7 +756,7 @@ class Engine:
                            {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
-                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed")},
+                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],

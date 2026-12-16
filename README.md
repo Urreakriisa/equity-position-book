@@ -174,6 +174,12 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   sharing: the reading, both sets of signs, the hypothetical stance, the paper
   portfolios and the social index. It reads the public feed and shows nothing
   about positions.
+- **Fear and greed attention (X):** once a day the tracker asks X's counts
+  endpoint (three requests, about $0.015) how many posts used crash words, boom
+  words, and any stock-market words on each of the last seven days. It shows
+  each as a share of market posts and against the average of earlier days.
+  Unscored. The social panel's headline is now the share of panic and of
+  euphoria among posts that took a side. `/healthz` reports it as `attn`.
 - **Public feed:** `GET /api/barometer/feed` needs no sign-in and returns the
   reading, every sign of both sides and the paper portfolios as three small
   tables, with check totals. It carries market data and the typed-in survey

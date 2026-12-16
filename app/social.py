@@ -42,6 +42,15 @@ TOPICS = '"stock market" OR stocks OR "my portfolio" OR "my 401k" OR "S&P 500" O
 QUERIES = (f'({TOPICS} OR $SPY OR $QQQ) {FILTERS}',        # cashtags need a higher access level on some accounts
            f'({TOPICS}) {FILTERS}',
            f'("stock market" OR stocks OR SPY OR QQQ) lang:en -is:retweet -is:reply')
+# Fear and greed attention: how many posts a day use crash words or boom words, as a share of all
+# stock-market posts. Counted by X without reading the posts (one cheap request per query), so here
+# mood words are the measurement itself, not a bias in a sample.
+COUNTS = "https://api.x.com/2/tweets/counts/recent"
+ATTENTION = {
+    "fear": '("market crash" OR "stock market crash" OR "bear market" OR "market is crashing" OR "stocks are crashing") lang:en -is:retweet -bitcoin -btc -crypto',
+    "greed": '("all-time high" OR "all time highs" OR "bull market" OR "stocks only go up" OR "new record high") lang:en -is:retweet -bitcoin -btc -crypto',
+    "base": '("stock market" OR stocks) lang:en -is:retweet -bitcoin -btc -crypto',
+}
 MESSAGES = "https://api.anthropic.com/v1/messages"
 MODEL = "claude-haiku-5-5"
 BATCH = 50
@@ -114,13 +123,41 @@ def halves(posts: list[dict], labels: list[str], split: int) -> dict:
     return out
 
 
+def shares(row: dict | None) -> dict:
+    """Panic and euphoria as a share of the posts that took a side: the extremes a contrarian sign looks for."""
+    sided = ((row or {}).get("bull") or 0) + ((row or {}).get("bear") or 0)
+    if not row or sided < MIN_SIDED:
+        return {"panic": None, "euphoria": None}
+    return {"panic": round(100 * (row.get("panic") or 0) / sided), "euphoria": round(100 * (row.get("euphoric") or 0) / sided)}
+
+
+def attention_view(rows: list[dict]) -> dict:
+    """Latest day's fear and greed shares of market posts, each against the average of the days before it."""
+    rows = [r for r in sorted(rows, key=lambda r: r["d"]) if r.get("base")]
+    if not rows:
+        return {"latest": None, "days": 0, "history": []}
+    pct = lambda r, k: 100 * r[k] / r["base"]
+    last, before = rows[-1], rows[-31:-1]
+    def against(k):
+        avg = sum(pct(r, k) for r in before) / len(before) if before else None
+        return {"share": round(pct(last, k), 2), "avg": round(avg, 2) if avg is not None else None,
+                "times": round(pct(last, k) / avg, 2) if avg else None}
+    return {"latest": {"d": last["d"], "fear": against("fear"), "greed": against("greed"), "posts": last["base"]}, "days": len(rows),
+            "history": [{"d": r["d"], "fear": round(pct(r, "fear"), 2), "greed": round(pct(r, "greed"), 2)} for r in rows[-120:]]}
+
+
 def summary(items: list[dict]) -> dict:
     """What the tab shows: the latest session, a 5-session average and progress toward NEEDED."""
     items = [h for h in items if h.get("v") == VERSION]          # a changed method starts a new history
     good = [h for h in items if h.get("index") is not None]
     last5 = [h["index"] for h in good[-5:]]
+    ex = [shares(h) for h in good[-5:]]
+    def mean(k):
+        v = [e[k] for e in ex if e[k] is not None]
+        return round(sum(v) / len(v)) if v else None
     return {"sessions": len(good), "needed": NEEDED, "scored": False,
-            "latest": items[-1] if items else None,
+            "latest": items[-1] if items else None, "extremes": shares(items[-1] if items else None),
+            "panic5": mean("panic"), "euphoria5": mean("euphoria"),
             "avg5": round(sum(last5) / len(last5)) if last5 else None,
             "history": [{"d": h["d"], "index": h.get("index")} for h in items[-120:]]}
 
@@ -180,6 +217,24 @@ class Social:
                     out += [{**p, "w": w} for p in r.json().get("data") or []]
                     break
         return out
+
+    async def attention(self) -> list[dict]:
+        """Daily post counts for the fear, greed and base queries over the last week (finished UTC days only)."""
+        by = {}
+        now = dt.datetime.now(dt.timezone.utc)
+        async with httpx.AsyncClient(timeout=30) as client:
+            for key, q in ATTENTION.items():
+                r = await client.get(COUNTS, headers={"Authorization": f"Bearer {self.x_token}"}, params={"query": q, "granularity": "day"})
+                if r.status_code != 200:
+                    raise SocialError(f"X counts failed: HTTP {r.status_code} {_reason(r)}")
+                for b in r.json().get("data") or []:
+                    start, end = str(b.get("start") or ""), str(b.get("end") or "")
+                    if len(start) < 10 or not end or dt.datetime.fromisoformat(end.replace("Z", "+00:00")) > now:
+                        continue                          # the day still running would undercount
+                    if (dt.datetime.fromisoformat(end.replace("Z", "+00:00")) - dt.datetime.fromisoformat(start.replace("Z", "+00:00"))).total_seconds() < 23 * 3600:
+                        continue                          # a partial first bucket
+                    by.setdefault(start[:10], {"d": start[:10]})[key] = int(b.get("tweet_count") or 0)
+        return [r for r in by.values() if all(k in r for k in ATTENTION)]
 
     async def classify(self, posts: list[dict]) -> list[str]:
         labels = []

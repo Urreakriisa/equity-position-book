@@ -963,7 +963,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     page = anon.get("/barometer")
     assert page.status_code == 200 and "Market barometer" in page.text and "/api/barometer/feed" in page.text
     assert not any(t in page.text for t in ("/api/state", "Positions", "edit-pass")) and anon.get("/").status_code in (302, 303, 307, 401)
-    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed"}
+    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention"}
     sm = f["summary"][0]
     assert sm["reading"] == b["bull"] and sm["side"] == b["side"] and sm["stance"] == b["stance"]["name"] and sm["signs"] == (15 if b["side"] == "bottom" else 12)
     assert sm["met"] + sm["partly"] + sm["notYet"] + sm["unmeasured"] == sm["signs"] and f["verify"]["weights"] == sm["coverage"]
@@ -1066,6 +1066,22 @@ def test_social_sentiment_index(client):
     assert so.SAMPLE == 500 and len(so.WINDOWS) == 10 and so.SAMPLE // len(so.WINDOWS) == 50
     assert b["social"]["sessions"] == 1 and b["social"]["configured"] and not eng.social_due() and Fake.calls == 1
     assert len(b["signals"]) == 15 and len(b["top"]["signals"]) == 12          # shown, not scored
+    # the headline is the extremes: panic and euphoria as shares of the posts that took a side
+    assert so.shares({"bull": 20, "bear": 60, "panic": 24, "euphoric": 4}) == {"panic": 30, "euphoria": 5}
+    assert so.shares({"bull": 5, "bear": 5, "panic": 5, "euphoric": 0}) == {"panic": None, "euphoria": None} and so.shares(None)["panic"] is None
+    assert b["social"]["extremes"] == {"panic": 0, "euphoria": 0} and b["social"]["panic5"] == 0
+    # fear and greed attention: shares of market posts, each against the average of the earlier days
+    rows = [{"d": f"2026-12-{d:02d}", "fear": 100, "greed": 300, "base": 10000} for d in range(1, 8)] + [{"d": "2026-12-08", "fear": 450, "greed": 150, "base": 15000}]
+    av = so.attention_view(rows)
+    assert av["days"] == 8 and av["latest"]["d"] == "2026-12-08" and av["latest"]["posts"] == 15000
+    assert av["latest"]["fear"] == {"share": 3.0, "avg": 1.0, "times": 3.0} and av["latest"]["greed"] == {"share": 1.0, "avg": 3.0, "times": 0.33}
+    assert so.attention_view([]) == {"latest": None, "days": 0, "history": []} and so.attention_view(rows[:1])["latest"]["fear"]["times"] is None
+    assert all(len(q) <= 512 for q in so.ATTENTION.values())
+    async def counts():
+        return rows
+    eng.social.attention = counts
+    assert eng.attention_due() and asyncio.run(eng.attention_pass()) == 8 and eng.feed_status()["attn"] == "ok"
+    assert client.get("/api/barometer").json()["social"]["attention"]["latest"]["fear"]["times"] == 3.0
     stored = json.dumps(eng.store.get("soc:hist"))
     assert "x-token" not in stored and "llm-key" not in stored and "crash" not in stored    # counts only
     assert eng.feed_status()["soc"] == "ok"
