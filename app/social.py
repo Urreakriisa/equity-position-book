@@ -218,6 +218,26 @@ class Social:
                     break
         return out
 
+    async def audit(self, n: int = 60) -> list[dict]:
+        """A fresh sample with each post's text, label and engagement, for checking the classifier by eye.
+        Nothing is stored. Costs one read per post."""
+        n = max(10, min(100, n))
+        async with httpx.AsyncClient(timeout=30) as client:
+            for q in QUERIES:
+                r = await client.get(SEARCH, headers={"Authorization": f"Bearer {self.x_token}"},
+                                     params={"query": q, "max_results": n, "tweet.fields": "author_id,created_at,public_metrics"})
+                if r.status_code in (400, 403) and q is not QUERIES[-1]:
+                    continue
+                if r.status_code != 200:
+                    raise SocialError(f"X search failed: HTTP {r.status_code} {_reason(r)}")
+                raw = r.json().get("data") or []
+                break
+        metrics = {p.get("id"): p.get("public_metrics") or {} for p in raw}
+        kept = clean(raw)
+        labels = await self.classify(kept)
+        return [{"label": x, "likes": metrics.get(p["id"], {}).get("like_count"), "reposts": metrics.get(p["id"], {}).get("retweet_count"),
+                 "text": p["text"]} for p, x in zip(kept, labels)]
+
     async def attention(self) -> list[dict]:
         """Daily post counts for the fear, greed and base queries over the last week (finished UTC days only)."""
         by = {}

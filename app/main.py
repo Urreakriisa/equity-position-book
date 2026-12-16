@@ -307,6 +307,18 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
             raise HTTPException(502, str(e)[:200]) from None
         return await asyncio.to_thread(engine.barometer)
 
+    @app.get("/api/barometer/social/audit")
+    async def audit_social(request: Request, n: int = 60):
+        """A one-off sample of posts with their labels, to check the classifier. Edit access; nothing is stored."""
+        need(request, edit=True)
+        if not (engine.social and engine.social.ready):
+            raise HTTPException(502, "the social index is not configured")
+        try:
+            rows = await engine.social.audit(n)
+        except Exception as e:
+            raise HTTPException(502, str(e)[:200]) from None
+        return {"n": len(rows), "counts": {k: sum(1 for r in rows if r["label"] == k) for k in "PSNBE"}, "rows": rows}
+
     lookups: list[float] = []
 
     @app.get("/api/lookup")
