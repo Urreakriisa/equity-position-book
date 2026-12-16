@@ -52,11 +52,20 @@ QUERIES = (f'({TOPICS} OR $SPY OR $QQQ OR $SPX) {BASE} -has:links {SPAM}',
 # stock-market posts. Counted by X without reading the posts (one cheap request per query), so here
 # mood words are the measurement itself, not a bias in a sample.
 COUNTS = "https://api.x.com/2/tweets/counts/recent"
+_MKT = '("stock market" OR stocks OR $SPY OR $QQQ OR "my portfolio" OR "my 401k")'
+_TAIL = "lang:en -is:retweet -bitcoin -btc -crypto"
 ATTENTION = {
     "fear": '("market crash" OR "stock market crash" OR "bear market" OR "market is crashing" OR "stocks are crashing") lang:en -is:retweet -bitcoin -btc -crypto',
     "greed": '("all-time high" OR "all time highs" OR "bull market" OR "stocks only go up" OR "new record high") lang:en -is:retweet -bitcoin -btc -crypto',
     "base": '("stock market" OR stocks) lang:en -is:retweet -bitcoin -btc -crypto',
+    # First-person action phrases, each tied to a market word: much harder to trigger by accident than a mood word.
+    "capitulation": f'{_MKT} ("sold everything" OR "selling everything" OR "I\'m out" OR "can\'t take it anymore" OR "done with stocks") {_TAIL}',
+    "dip": f'{_MKT} ("buying the dip" OR "bought the dip" OR "buy the dip") {_TAIL}',
+    "hedging": f'{_MKT} ("bought puts" OR "buying puts" OR "going to cash" OR "raising cash") {_TAIL}',
+    "excess": f'{_MKT} ("all in" OR "stocks only go up" OR "can\'t lose" OR "easy money") {_TAIL}',
 }
+ACTIONS = (("capitulation", "Capitulation", "sold everything, I'm out"), ("hedging", "Hedging", "bought puts, going to cash"),
+           ("dip", "Dip-buying", "buying the dip"), ("excess", "Excess", "all in, can't lose"))
 MESSAGES = "https://api.anthropic.com/v1/messages"
 MODEL = "claude-haiku-5-5"
 BATCH = 50
@@ -155,8 +164,17 @@ def attention_view(rows: list[dict]) -> dict:
         avg = sum(pct(r, k) for r in before) / len(before) if before else None
         return {"share": round(pct(last, k), 2), "avg": round(avg, 2) if avg is not None else None,
                 "times": round(pct(last, k) / avg, 2) if avg else None}
-    return {"latest": {"d": last["d"], "fear": against("fear"), "greed": against("greed"), "posts": last["base"]}, "days": len(rows),
-            "history": [{"d": r["d"], "fear": round(pct(r, "fear"), 2), "greed": round(pct(r, "greed"), 2)} for r in rows[-120:]]}
+    def action(k):                                   # per 1,000 market posts, against the average of earlier days that have it
+        if k not in last:
+            return None
+        prev = [1000 * r[k] / r["base"] for r in before if k in r]
+        avg = sum(prev) / len(prev) if prev else None
+        cur = 1000 * last[k] / last["base"]
+        return {"per1000": round(cur, 2), "avg": round(avg, 2) if avg is not None else None, "times": round(cur / avg, 2) if avg else None, "posts": last[k]}
+    return {"latest": {"d": last["d"], "fear": against("fear"), "greed": against("greed"), "posts": last["base"],
+                       "actions": [{"key": k, "name": nm, "eg": eg, **a} for k, nm, eg in ACTIONS if (a := action(k))]}, "days": len(rows),
+            "history": [{"d": r["d"], "fear": round(pct(r, "fear"), 2), "greed": round(pct(r, "greed"), 2),
+                         **{k: round(1000 * r[k] / r["base"], 2) for k, *_ in ACTIONS if k in r}} for r in rows[-120:]]}
 
 
 def summary(items: list[dict]) -> dict:
@@ -261,7 +279,10 @@ class Social:
             for key, q in ATTENTION.items():
                 r = await client.get(COUNTS, headers={"Authorization": f"Bearer {self.x_token}"}, params={"query": q, "granularity": "day"})
                 if r.status_code != 200:
-                    raise SocialError(f"X counts failed: HTTP {r.status_code} {_reason(r)}")
+                    if key in ("fear", "greed", "base"):
+                        raise SocialError(f"X counts failed: HTTP {r.status_code} {_reason(r)}")
+                    log.warning("X count %s: HTTP %s %s", key, r.status_code, _reason(r))
+                    continue                              # one action count failing must not lose the rest
                 for b in r.json().get("data") or []:
                     start, end = str(b.get("start") or ""), str(b.get("end") or "")
                     if len(start) < 10 or not end or dt.datetime.fromisoformat(end.replace("Z", "+00:00")) > now:
@@ -269,7 +290,7 @@ class Social:
                     if (dt.datetime.fromisoformat(end.replace("Z", "+00:00")) - dt.datetime.fromisoformat(start.replace("Z", "+00:00"))).total_seconds() < 23 * 3600:
                         continue                          # a partial first bucket
                     by.setdefault(start[:10], {"d": start[:10]})[key] = int(b.get("tweet_count") or 0)
-        return [r for r in by.values() if all(k in r for k in ATTENTION)]
+        return [r for r in by.values() if all(k in r for k in ("fear", "greed", "base"))]
 
     async def classify(self, posts: list[dict]) -> list[str]:
         labels = []

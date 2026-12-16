@@ -166,6 +166,7 @@ async function load(){
     kpi(K,'Net sentiment',sg(L.index),`${day(L.d)}: ${L.bull} bullish, ${L.bear} bearish, ${L.neither} neither`);
     if(A){kpi(K,'Fear attention',A.fear.share.toFixed(1)+'%',`of market posts used crash words; ${tm(A.fear)}`);kpi(K,'Greed attention',A.greed.share.toFixed(1)+'%',`used boom words; ${tm(A.greed)}`);}
     kpi(K,'Sessions collected',`${s.sessions} of ${s.needed}`,'needed before it is scored');
+    for(const a of (A&&A.actions)||[])kpi(K,a.name+' posts',a.per1000.toFixed(2),`per 1,000 market posts (${a.eg}); ${a.times==null?'no earlier days to compare yet':a.times.toFixed(1)+'× its usual level'}`);
     $('social').hidden=false;
   }
 }

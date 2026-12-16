@@ -465,9 +465,11 @@ class Engine:
     def attention_due(self) -> bool:
         if not (self.social and self.social.x_token) or time.time() - self._attn_tried < 6 * 3600:
             return False
-        have = max((r["d"] for r in (self.store.get("soc:attn") or {}).get("items") or []), default="")
+        rows = (self.store.get("soc:attn") or {}).get("items") or []
+        have = max((r["d"] for r in rows), default="")
         yesterday = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
-        return have < yesterday
+        newest = next((r for r in rows if r["d"] == have), {})
+        return have < yesterday or any(k not in newest for k in social.ATTENTION)       # also when a new count was added
 
     async def attention_pass(self) -> int:
         """Three cheap count requests: the last week of daily fear, greed and base post counts."""

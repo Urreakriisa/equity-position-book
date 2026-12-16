@@ -1079,6 +1079,11 @@ def test_social_sentiment_index(client):
     assert av["days"] == 8 and av["latest"]["d"] == "2026-12-08" and av["latest"]["posts"] == 15000
     assert av["latest"]["fear"] == {"share": 3.0, "avg": 1.0, "times": 3.0} and av["latest"]["greed"] == {"share": 1.0, "avg": 3.0, "times": 0.33}
     assert so.attention_view([]) == {"latest": None, "days": 0, "history": []} and so.attention_view(rows[:1])["latest"]["fear"]["times"] is None
+    assert av["latest"]["actions"] == [] and set(so.ATTENTION) == {"fear", "greed", "base", "capitulation", "dip", "hedging", "excess"}
+    acted = [{**r, "capitulation": 10, "dip": 20, "hedging": 5, "excess": 0} for r in rows[:7]] + [{**rows[7], "capitulation": 60, "dip": 15, "hedging": 15, "excess": 0}]
+    act = {a["key"]: a for a in so.attention_view(acted)["latest"]["actions"]}
+    assert act["capitulation"] == {"key": "capitulation", "name": "Capitulation", "eg": "sold everything, I'm out", "per1000": 4.0, "avg": 1.0, "times": 4.0, "posts": 60}
+    assert act["dip"]["times"] == 0.5 and act["excess"]["times"] is None and so.attention_view(acted)["history"][-1]["capitulation"] == 4.0
     assert all(len(q) <= 512 for q in so.ATTENTION.values())
     async def counts():
         return rows

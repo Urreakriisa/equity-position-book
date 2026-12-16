@@ -178,6 +178,9 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   endpoint (three requests, about $0.015) how many posts used crash words, boom
   words, and any stock-market words on each of the last seven days. It shows
   each as a share of market posts and against the average of earlier days.
+  Four more counts track first-person action phrases tied to a market word
+  (capitulation, hedging, dip-buying, excess), per 1,000 market posts. They
+  run beside the classified sample so the two can be compared.
   Unscored. The social panel's headline is now the share of panic and of
   euphoria among posts that took a side. `/healthz` reports it as `attn`.
 - **Public feed:** `GET /api/barometer/feed` needs no sign-in and returns the
