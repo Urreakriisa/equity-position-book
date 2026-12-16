@@ -1016,14 +1016,17 @@ def test_social_sentiment_index(client):
     import asyncio
     from app import social as so
 
-    posts = ([{"id": i, "author_id": f"a{i}", "w": 2, "text": f"Stocks are going much higher from here, buying number {i}"} for i in range(40)]
-             + [{"id": 100 + i, "author_id": f"b{i}", "w": 8, "text": f"This market is about to crash hard, shorting it {i}"} for i in range(20)]
+    word = lambda i: "w" + "".join(chr(97 + (i // 26 ** k) % 26) for k in range(3))          # a different word per post: templates that differ only by a number count once
+    posts = ([{"id": i, "author_id": f"a{i}", "w": 2, "text": f"{word(i)} says stocks are going much higher from here, buying"} for i in range(40)]
+             + [{"id": 100 + i, "author_id": f"b{i}", "w": 8, "text": f"{word(i + 50)} says this market is about to crash hard, shorting it"} for i in range(20)]
              + [{"id": 0, "author_id": "dup", "w": 3, "text": "The very same post returned again by a later take of the sample"}]
              + [{"id": 200 + i, "author_id": "spam", "text": "JOIN my trading group for free signals today!! https://t.co/x"} for i in range(5)]
              + [{"id": 300, "author_id": "c", "text": "too short"}]
-             + [{"id": 400 + i, "author_id": "busy", "text": f"Another different long thought about the market, part {i}"} for i in range(5)])
+             + [{"id": 400 + i, "author_id": "busy", "text": f"{word(i + 90)} is another different long thought about the market"} for i in range(5)]
+             + [{"id": 500 + i, "author_id": f"p{i}", "text": f"$AB{i} $CD{i} If you hold any of these you should pay attention to him; I made ${i}0,000 with @x{i}"} for i in range(6)])
     kept = so.clean(posts)
-    assert len(kept) == 40 + 20 + 1 + 2                    # spam collapses to one, short dropped, two per author
+    assert len(kept) == 40 + 20 + 1 + 2 + 1                # each spam template collapses to one, short dropped, two per author
+    assert not any(w in " ".join(so.QUERIES).lower() for w in (" spy", " qqq", "crash", "rally")) and "$SPY" in so.QUERIES[0]   # tickers only as cashtags; no mood words
     assert so.tally(["B"] * 40 + ["S"] * 20 + ["N"] * 3) == {"n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0, "index": 33, "v": so.VERSION}
     ext = so.tally(["P"] * 30 + ["S"] * 20 + ["B"] * 5 + ["E"] * 5 + ["N"] * 40)           # the extremes count toward their side
     assert (ext["bear"], ext["bull"], ext["panic"], ext["euphoric"], ext["index"]) == (50, 10, 30, 5, -67)
@@ -1061,7 +1064,7 @@ def test_social_sentiment_index(client):
     assert eng.social_due()
     b = client.post("/api/barometer/social/run").json()
     row = b["social"]["latest"]
-    assert row == {"d": row["d"], "fetched": 72, "n": 63, "bull": 40, "bear": 20, "neither": 3, "panic": 0, "euphoric": 0,
+    assert row == {"d": row["d"], "fetched": 78, "n": 64, "bull": 40, "bear": 20, "neither": 4, "panic": 0, "euphoric": 0,
                    "index": 33, "v": so.VERSION, "am": 100, "pm": -100, "takes": 10, "model": so.MODEL}       # bullish morning, bearish afternoon
     assert so.SAMPLE == 500 and len(so.WINDOWS) == 10 and so.SAMPLE // len(so.WINDOWS) == 50
     assert b["social"]["sessions"] == 1 and b["social"]["configured"] and not eng.social_due() and Fake.calls == 1

@@ -317,7 +317,8 @@ def create_app(store: Store | None = None, av="env") -> FastAPI:
             rows = await engine.social.audit(n)
         except Exception as e:
             raise HTTPException(502, str(e)[:200]) from None
-        return {"n": len(rows), "counts": {k: sum(1 for r in rows if r["label"] == k) for k in "PSNBE"}, "rows": rows}
+        return {"n": len(rows), "tried": getattr(engine.social, "tried", None), "queries": list(social.QUERIES),
+                "counts": {k: sum(1 for r in rows if r["label"] == k) for k in "PSNBE"}, "rows": rows}
 
     lookups: list[float] = []
 
