@@ -660,13 +660,21 @@ class Engine:
         spx = self._spx_closes()
         days = sorted(spx)
         pos = {d: i for i, d in enumerate(days)}
-        inforce = barometer.confirmed([barometer.band(h["score"], h.get("cov") or 0) for h in series])
+        raw = [barometer.band(h["score"], h.get("cov") or 0) for h in series]
+        inforce = barometer.confirmed(raw)
         out = []
         for h, k in zip(series, inforce):
             i = pos.get(h["d"])
             trend = barometer.trend_up([spx[d] for d in days[max(0, i - barometer.TREND_DAYS + 1):i + 1]]) if i is not None else None
             st = barometer.stance(h["score"], max(h.get("cov") or 0, barometer.MIN_COVERAGE), k, trend)
             out.append({"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"], "st": st})
+        # The heads-up for the latest close only: where the stance is heading before it changes.
+        i = pos.get(series[-1]["d"])
+        gap = None
+        if i is not None and i + 1 >= barometer.TREND_DAYS:
+            window = [spx[d] for d in days[i - barometer.TREND_DAYS + 1:i + 1]]
+            gap = 100 * (window[-1] / (sum(window) / len(window)) - 1)
+        out[-1]["st"]["outlook"] = barometer.outlook([h["score"] for h in series], raw, inforce[-1], gap)
         return out
 
     def barometer_now(self) -> dict:
@@ -755,6 +763,7 @@ class Engine:
                    "met": sum(1 for x in sigs if x["score"] == 1), "partly": sum(1 for x in sigs if x["score"] == 0.5),
                    "notYet": sum(1 for x in sigs if x["score"] == 0), "unmeasured": sum(1 for x in sigs if x["score"] is None),
                    "stance": b["stance"]["name"], "exposure": b["stance"]["exposure"], "why": b["stance"].get("why"),
+                   "outlook": (b["stance"].get("outlook") or {}).get("label"), "outlookWhy": (b["stance"].get("outlook") or {}).get("why"),
                    "bottomScore": b["score"], "topScore": b["top"]["score"], "drawdown": b["index"]["drawdown"],
                    "zoneLow": b["gaugeZones"][0]["name"], "zoneMid": b["gaugeZones"][1]["name"], "zoneHigh": b["gaugeZones"][2]["name"]}
         by = {}

@@ -864,6 +864,19 @@ def test_barometer_scoring():
     assert b.trend_up([100.0] * 199 + [101.0]) is True and b.trend_up([100.0] * 199 + [99.0]) is False and b.trend_up([1.0] * 50) is None
     assert [b.stance(70, 100, k, t)["exposure"] for k, t in ((2, True), (2, False), (1, True), (0, True), (0, False), (1, None))] == [1.0, 0.5, 0.75, 0.5, 0.0, 0.5]
     assert b.stance(70, 100, 0, False)["name"] == "Neutral" and "needs 3 closes" in b.stance(70, 100, 0, False)["why"]
+    # the heads-up: where the stance is heading before it changes
+    quiet = [30.0] * 12
+    o = b.outlook(quiet + [46.0], [0] * 13, 0)
+    assert o["label"] == "Trending towards a buy" and "4 points below 50" in o["why"] and "10-session average of 32" in o["why"]
+    assert b.outlook(quiet, [0] * 12, 0)["label"] == "No change in sight"
+    o = b.outlook(quiet + [52.0, 53.0], [0] * 12 + [1, 1], 0)                                       # two closes into the next band
+    assert o["label"] == "Trending towards a buy" and "2 of the 3 sessions" in o["why"] and "50% long" in o["why"]
+    o = b.outlook([70.0] * 10 + [66.0], [2] * 11, 2)
+    assert o["label"] == "Trending towards a sell" and "1 point above 65" in o["why"]
+    assert b.outlook([70.0] * 10 + [60.0], [2] * 10 + [1], 2)["label"] == "Trending towards a sell"
+    near = b.outlook(quiet, [0] * 12, 0, -1.2)                                                       # the index is just under its 200-day average
+    assert near["label"] == "Trending towards a buy" and "1.2% below its 200-day average" in near["why"]
+    assert b.outlook([80.0] * 12, [2] * 12, 2, 1.0)["label"] == "Trending towards a sell" and b.outlook(quiet, [0] * 12, 0, -9.0)["label"] == "No change in sight"
     assert b.stance(30, 100, 0, True)["name"] == "Conservative long" and "above its 200-day average" in b.stance(30, 100, 0, True)["why"]
     # which side speaks: this index sits 9% under its high, a selloff, so the bottom score is the reading
     assert r["index"]["drawdown"] < -5 and r["side"] == "bottom" and r["bull"] == r["score"] and r["bullZone"] == r["zone"]
@@ -938,6 +951,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert b["stance"]["name"] in [x["name"] for x in b["stances"]] and [x["exposure"] for x in b["stances"]] == [0.0, 0.5, 1.0]
     assert b["book"]["since"] == days[-1] and b["book"]["value"] == 1000.0 and b["book"]["sessions"] == 0 and len(b["book"]["rows"]) == 1
     assert b["stanceRules"] == {"correction": 5.0, "minCoverage": 60, "confirm": 3, "trendDays": 200}
+    assert b["stance"]["outlook"]["label"] in ("Trending towards a buy", "Trending towards a sell", "No change in sight") and b["stance"]["outlook"]["why"]
     assert b["stance"]["exposure"] in (0.0, 0.25, 0.5, 0.75, 1.0) and b["stance"]["trend"] in (True, False) and b["stance"]["band"] in (0, 1, 2)
     assert [(k["code"], k["name"], k["value"], k["since"]) for k in b["books"]] == [("SPX", "S&P 500", 1000.0, days[-1]), ("NDX", "Nasdaq-100", 1000.0, days[-1])]
     assert client.get("/healthz").json()["feeds"]["bd"] == "ok" and client.get("/healthz").json()["feeds"]["fs"] == "ok"

@@ -161,6 +161,11 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   names the classifier model) and stays off without them. It is shown on the
   tab but **not scored**: thresholds can only be set from its own history, so
   it collects 40 sessions first. `/healthz` reports it as `soc`.
+- **Heads-up label:** beside the stance, "Trending towards a buy", "Trending
+  towards a sell" or "No change in sight". It fires when a move to another
+  band is part-way through its three-close confirmation, when the reading is
+  within 8 points of the next band and on the right side of its 10-session
+  average, or when the S&P 500 is within 2% of its 200-day average.
 - **Trend chart:** the reading at each close for the last 30, 60 or 120
   sessions. Sessions before live tracking began are reconstructed from the
   stored series and drawn dashed; a reconstruction leaves out earnings

@@ -144,6 +144,49 @@ def trend_up(closes: list[float], n: int = TREND_DAYS) -> bool | None:
 
 
 LEG = (0.0, 0.5, 1.0)
+NEAR = 8                    # points from a band's edge that count as close to it
+AVG_DAYS = 10               # the reading's simple moving average, as drawn on the trend chart
+TREND_NEAR = 2.0            # % from the 200-day average that counts as close to switching the trend leg
+
+
+def outlook(scores: list[float], raw: list[int], in_force: int, trend_gap: float | None = None) -> dict:
+    """A heads-up on where the stance is heading, before it changes.
+    scores and raw are the readings and their own bands up to today; in_force is the confirmed band.
+    'Trending towards a buy' when a move to a higher band is being confirmed, or the reading is rising
+    (above its 10-session average) and within NEAR points of the next band; the mirror for a sell."""
+    today, score = raw[-1], scores[-1]
+    avg = sum(scores[-AVG_DAYS:]) / len(scores[-AVG_DAYS:])
+    floors = (None, STANCES[1][0], STANCES[0][0])          # the reading at which band 1 and band 2 start
+    if today != in_force:
+        run = 0
+        for k in reversed(raw):
+            if k != today:
+                break
+            run += 1
+        run = min(run, CONFIRM - 1)
+        label = "Trending towards a buy" if today > in_force else "Trending towards a sell"
+        why = (f"The reading has closed {run} of the {CONFIRM} sessions in a row needed to move the barometer leg "
+               f"to {LEG[today]:.0%} long." if today > in_force else
+               f"The reading has closed {run} of the {CONFIRM} sessions in a row that would cut the barometer leg to {LEG[today]:.0%} long.")
+    elif in_force < 2 and floors[in_force + 1] - score <= NEAR and score > avg:
+        gap = floors[in_force + 1] - score
+        label = "Trending towards a buy"
+        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} below {floors[in_force + 1]}, where the barometer leg would start moving to "
+               f"{LEG[in_force + 1]:.0%} long, and above its {AVG_DAYS}-session average of {avg:.0f}.")
+    elif in_force > 0 and score - floors[in_force] <= NEAR and score < avg:
+        gap = score - floors[in_force]
+        label = "Trending towards a sell"
+        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} above {floors[in_force]}, below which the barometer leg would start moving to "
+               f"{LEG[in_force - 1]:.0%} long, and under its {AVG_DAYS}-session average of {avg:.0f}.")
+    else:
+        label = "No change in sight"
+        why = f"The reading is {'above' if score > avg else 'below' if score < avg else 'at'} its {AVG_DAYS}-session average of {avg:.0f} and not close to another band."
+    if trend_gap is not None and abs(trend_gap) <= TREND_NEAR:
+        why += (f" The S&P 500 is {abs(trend_gap):.1f}% {'below' if trend_gap < 0 else 'above'} its {TREND_DAYS}-day average; "
+                f"a close {'above' if trend_gap < 0 else 'below'} it would {'add' if trend_gap < 0 else 'remove'} the trend leg.")
+        if label == "No change in sight":
+            label = "Trending towards a buy" if trend_gap < 0 else "Trending towards a sell"
+    return {"label": label, "why": why, "avg": round(avg, 1)}
 
 
 def stance(bull: float | None, coverage: float, in_force: int | None = None, trend: bool | None = None) -> dict:

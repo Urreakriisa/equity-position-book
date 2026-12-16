@@ -39,7 +39,7 @@ details summary{cursor:pointer;font-weight:600} .key{display:flex;gap:6px 14px;f
   <section class="card" id="reading" hidden>
     <div class="top"><div class="g" id="gauge"></div>
       <div class="n"><div class="v"><span id="val"></span><small> / 100</small></div><span class="chip" id="zone"></span>
-        <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="why"></p><p class="note" id="asof"></p></div></div>
+        <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="why"></p><p id="outlookP" hidden><span class="chip" id="outlook"></span> <span class="note" id="outlookWhy" style="display:inline"></span></p><p class="note" id="asof"></p></div></div>
   </section>
   <section class="card" id="trend" hidden>
     <h2>Trend: the reading at each close</h2>
@@ -132,6 +132,7 @@ async function load(){
   $('gauge').replaceChildren(gauge(m.reading,zones));$('val').textContent=m.reading;$('zone').textContent=m.zone;$('zone').className='chip t'+zi;
   $('regime').textContent=m.regime||'';
   $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% long)`:' (in cash)');$('why').textContent=m.why||'';
+  if(m.outlook){$('outlook').textContent=m.outlook;$('outlook').className='chip '+(m.outlook.includes('buy')?'t2':m.outlook.includes('sell')?'t0':'');$('outlookWhy').textContent=m.outlookWhy||'';$('outlookP').hidden=false}
   $('asof').textContent=`Close of ${day(m.asOf)}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
   $('reading').hidden=false;
   HIST=f.history||[];
