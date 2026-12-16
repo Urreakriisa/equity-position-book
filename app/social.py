@@ -33,7 +33,7 @@ PER_AUTHOR = 2
 WINDOWS = tuple(dt.time(h, m) for h, m in ((9, 30), (10, 15), (11, 0), (11, 45), (12, 30), (13, 15), (14, 0), (14, 45), (15, 30), (16, 15)))
 MIN_HALF = 15               # sided posts needed to show a morning or afternoon index
 SEARCH = "https://api.x.com/2/tweets/search/recent"
-VERSION = 4                 # of the sampling query and the labels; sessions made under another version are not counted
+VERSION = 5                 # of the sampling query and the labels; sessions made under another version are not counted
 # What we sample. The words are topics, never moods: searching for "crash" or "rally" would decide the answer
 # before the classifier sees a post. An audit of real posts (Dec 2026) found a third of an unfiltered sample
 # was one pump-spam template, and that the bare words SPY and QQQ match "I spy" and the like, so: the spam
@@ -74,6 +74,9 @@ Rules:
 - Judge the author's own stance, not the words. "Everyone is panicking, I'm buying" is B. "Bulls are delusional" is S. "Love how the experts said crash and we're at highs" is B.
 - P and E are rare. A "BREAKING" style recap, a meme, "im tired bro", or laughing and crying emojis are not panic: use S if the author leans bearish, else N. Someone else's profit is not the author's euphoria.
 - Reporting a trade is not holding the view: "puts are printing for whoever bought them" is N; "I bought puts" is S.
+- One company is not the market. A post whose subject is a single company or its ticker is N even when the author is bullish or bearish on it, calls it mispriced, holds it in "my portfolio", or mentions that it trades on the Nasdaq. Index funds and index tickers (SPY, VOO, QQQ, TQQQ, SPX, NDX, the Dow, futures such as ES and NQ) are the market.
+- Boasting about calls on small tickers to win followers is an advertisement: N.
+- A complaint about politics, prices or the economy that names the stock market only in passing is N.
 - A view on a broad group counts as a market view ("tech is finished", "everything is green", "my whole portfolio is red").
 - Describing a loss or a gain is not a stance by itself: "down 30% and selling it all" is P, "down 30% and buying more" is B, "down 30% this year" alone is N.
 - Prefer N when unsure.
