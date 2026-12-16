@@ -168,6 +168,8 @@ async function load(){
     kpi(K,'Sessions collected',`${s.sessions} of ${s.needed}`,'needed before it is scored');
     const V=s.volume,pm=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(0);
     if(V){kpi(K,'Market posts',V.posts.toLocaleString('en-US'),`${V.times==null?'no earlier weekdays yet':V.times.toFixed(1)+'× its usual weekday level'}; ${pm(V.change)}% on the weekday before`);kpi(K,'Crowd',V.mood,'volume says how loud, net sentiment says which way');}
+    const Hh=s.hours;
+    if(Hh)kpi(K,'Busiest hour',Hh.peak.hour,`${Hh.peak.posts.toLocaleString('en-US')} posts${Hh.peak.times==null?'':`, ${Hh.peak.times.toFixed(1)}× usual for that hour`}`+(Hh.surge?`; sharpest jump ${Hh.surge.change>0?'+':''}${Hh.surge.change}% into ${Hh.surge.hour}`:'')+' (New York time)');
     for(const a of (A&&A.actions)||[])kpi(K,a.name+' posts',a.per1000.toFixed(2),`per 1,000 market posts (${a.eg}); ${a.times==null?'no earlier days to compare yet':a.times.toFixed(1)+'× its usual level'}`);
     $('social').hidden=false;
   }

@@ -963,7 +963,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     page = anon.get("/barometer")
     assert page.status_code == 200 and "Market barometer" in page.text and "/api/barometer/feed" in page.text
     assert not any(t in page.text for t in ("/api/state", "Positions", "edit-pass")) and anon.get("/").status_code in (302, 303, 307, 401)
-    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume"}
+    assert set(f["social"]) == {"latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours"}
     sm = f["summary"][0]
     assert sm["reading"] == b["bull"] and sm["side"] == b["side"] and sm["stance"] == b["stance"]["name"] and sm["signs"] == (15 if b["side"] == "bottom" else 12)
     assert sm["met"] + sm["partly"] + sm["notYet"] + sm["unmeasured"] == sm["signs"] and f["verify"]["weights"] == sm["coverage"]
@@ -1085,6 +1085,16 @@ def test_social_sentiment_index(client):
     assert act["capitulation"] == {"key": "capitulation", "name": "Capitulation", "eg": "sold everything, I'm out", "per1000": 4.0, "avg": 1.0, "times": 4.0, "posts": 60}
     assert act["dip"]["times"] == 0.5 and act["excess"]["times"] is None and so.attention_view(acted)["history"][-1]["capitulation"] == 4.0
     assert all(len(q) <= 512 for q in so.ATTENTION.values())
+    # the same count by the hour: New York session hours, against the usual for each hour
+    hrs = {}
+    for dday, bump in (("2026-12-07", 1), ("2026-12-08", 1), ("2026-12-09", 1)):
+        for h in range(0, 24):
+            n = 1000 + (4000 if dday == "2026-12-09" and h == 19 else 0)             # 19:00 UTC is 2 pm in New York in December
+            hrs[f"{dday}T{h:02d}:00:00Z"] = n
+    hv = so.hours_view(hrs)
+    assert hv["d"] == "2026-12-09" and hv["days"] == 3 and hv["posts"] == 12000 and hv["times"] == 1.5 and len(hv["hours"]) == 8
+    assert hv["peak"] == {"hour": "2 pm", "posts": 5000, "times": 5.0} and hv["hot"] == {"hour": "2 pm", "times": 5.0} and hv["surge"] == {"hour": "2 pm", "change": 400}
+    assert so.hours_view({}) is None and so.hours_view({"2026-12-09T15:00:00Z": 5}) is None
     # how loud the crowd is: weekdays only, against its own average, with the change and whether it is speeding up
     wk = [{"d": d, "fear": 1, "greed": 1, "base": n} for d, n in (("2026-12-01", 50000), ("2026-12-02", 50000), ("2026-12-03", 50000), ("2026-12-04", 50000),
           ("2026-12-05", 9000), ("2026-12-06", 9000), ("2026-12-07", 50000), ("2026-12-08", 60000), ("2026-12-09", 90000))]
@@ -1096,9 +1106,12 @@ def test_social_sentiment_index(client):
     assert so.volume_view(wk[:3], 0)["mood"] == "Too little history to judge" and so.volume_view([]) is None
     async def counts():
         return rows
-    eng.social.attention = counts
+    async def by_hour():
+        return hrs
+    eng.social.attention, eng.social.hourly = counts, by_hour
     assert eng.attention_due() and asyncio.run(eng.attention_pass()) == 8 and eng.feed_status()["attn"] == "ok"
     assert client.get("/api/barometer").json()["social"]["attention"]["latest"]["fear"]["times"] == 3.0
+    assert client.get("/api/barometer").json()["social"]["hours"]["peak"]["hour"] == "2 pm" and not eng.attention_due()
     stored = json.dumps(eng.store.get("soc:hist"))
     assert "x-token" not in stored and "llm-key" not in stored and "crash" not in stored    # counts only
     assert eng.feed_status()["soc"] == "ok"

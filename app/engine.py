@@ -469,7 +469,7 @@ class Engine:
         have = max((r["d"] for r in rows), default="")
         yesterday = (dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=1)).isoformat()
         newest = next((r for r in rows if r["d"] == have), {})
-        return have < yesterday or any(k not in newest for k in social.ATTENTION)       # also when a new count was added
+        return have < yesterday or any(k not in newest for k in social.ATTENTION) or not self.store.get("soc:hours")   # also when a count is new
 
     async def attention_pass(self) -> int:
         """Three cheap count requests: the last week of daily fear, greed and base post counts."""
@@ -485,12 +485,18 @@ class Engine:
         old = {r["d"]: r for r in (self.store.get("soc:attn") or {}).get("items") or []}
         old.update({r["d"]: r for r in rows})
         await asyncio.to_thread(self.store.put, "soc:attn", {"items": sorted(old.values(), key=lambda r: r["d"])[-400:], "at": time.time()})
+        try:                                        # the same count by the hour; a failure here must not lose the daily counts
+            hours = {**((self.store.get("soc:hours") or {}).get("h") or {}), **await self.social.hourly()}
+            await asyncio.to_thread(self.store.put, "soc:hours", {"h": dict(sorted(hours.items())[-24 * 45:]), "at": time.time()})
+        except Exception as e:
+            log.warning("hourly counts: %s", e)
         return len(rows)
 
     def social_view(self) -> dict:
         f = self.feeds.get("soc") or {}
         return {**social.summary(self.social_items()), "configured": bool(self.social and self.social.ready),
                 "attention": social.attention_view((self.store.get("soc:attn") or {}).get("items") or []),
+                "hours": social.hours_view((self.store.get("soc:hours") or {}).get("h") or {}),
                 "volume": social.volume_view((self.store.get("soc:attn") or {}).get("items") or [],
                                              next((h.get("index") for h in reversed(self.social_items()) if h.get("v") == social.VERSION), None)),
                 "error": f.get("error") if f.get("failed", 0) > f.get("ok", 0) else None,
@@ -760,7 +766,7 @@ class Engine:
                            {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
-                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume")},
+                "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],

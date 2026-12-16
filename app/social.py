@@ -181,6 +181,36 @@ def volume_view(rows: list[dict], sentiment: float | None = None) -> dict | None
             "history": [{"d": r["d"], "posts": r["base"]} for r in wk[-120:]]}
 
 
+SESSION_HOURS = range(9, 17)        # New York clock hours 9:00 to 16:59: the trading day and its close
+
+
+def hours_view(hours: dict[str, int]) -> dict | None:
+    """Market posts by the hour for the latest session, against the usual for the same hour on earlier weekdays:
+    the busiest hour, and the sharpest hour-on-hour jump (the rate of change inside the day)."""
+    by = {}
+    for ts, n in (hours or {}).items():
+        t = dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(NY)
+        if t.weekday() < 5 and t.hour in SESSION_HOURS:
+            by.setdefault(t.date().isoformat(), {})[t.hour] = n
+    full = sorted(d for d, hs in by.items() if len(hs) == len(SESSION_HOURS))
+    if not full:
+        return None
+    day, today = full[-1], by[full[-1]]
+    earlier = [by[d] for d in full[:-1]]
+    usual = {h: sum(e[h] for e in earlier) / len(earlier) for h in SESSION_HOURS} if earlier else {}
+    peak = max(SESSION_HOURS, key=lambda h: today[h])
+    jumps = [(100 * (today[h] / today[h - 1] - 1), h) for h in list(SESSION_HOURS)[1:] if today[h - 1]]
+    surge = max(jumps) if jumps else None
+    hot = max(SESSION_HOURS, key=lambda h: today[h] / usual[h]) if usual and all(usual.values()) else None
+    lab = lambda h: f"{h % 12 or 12} {'am' if h < 12 else 'pm'}"
+    return {"d": day, "days": len(full), "posts": sum(today.values()),
+            "times": round(sum(today.values()) / sum(usual.values()), 2) if usual and sum(usual.values()) else None,
+            "peak": {"hour": lab(peak), "posts": today[peak], "times": round(today[peak] / usual[peak], 2) if usual.get(peak) else None},
+            "hot": {"hour": lab(hot), "times": round(today[hot] / usual[hot], 2)} if hot is not None else None,
+            "surge": {"hour": lab(surge[1]), "change": round(surge[0])} if surge else None,
+            "hours": [{"hour": lab(h), "posts": today[h], "usual": round(usual[h]) if usual else None} for h in SESSION_HOURS]}
+
+
 def attention_view(rows: list[dict]) -> dict:
     """Latest day's fear and greed shares of market posts, each against the average of the days before it."""
     rows = [r for r in sorted(rows, key=lambda r: r["d"]) if r.get("base")]
@@ -319,6 +349,23 @@ class Social:
                         continue                          # a partial first bucket
                     by.setdefault(start[:10], {"d": start[:10]})[key] = int(b.get("tweet_count") or 0)
         return [r for r in by.values() if all(k in r for k in ("fear", "greed", "base"))]
+
+    async def hourly(self) -> dict[str, int]:
+        """Market posts in each finished hour of the last week (one count request)."""
+        now = dt.datetime.now(dt.timezone.utc)
+        async with httpx.AsyncClient(timeout=30) as client:
+            r = await client.get(COUNTS, headers={"Authorization": f"Bearer {self.x_token}"}, params={"query": ATTENTION["base"], "granularity": "hour"})
+        if r.status_code != 200:
+            raise SocialError(f"X hourly counts failed: HTTP {r.status_code} {_reason(r)}")
+        out = {}
+        for b in r.json().get("data") or []:
+            start, end = str(b.get("start") or ""), str(b.get("end") or "")
+            if not start or not end:
+                continue
+            s, e = (dt.datetime.fromisoformat(x.replace("Z", "+00:00")) for x in (start, end))
+            if e <= now and (e - s).total_seconds() >= 3599:             # whole, finished hours only
+                out[s.strftime("%Y-%m-%dT%H:00:00Z")] = int(b.get("tweet_count") or 0)
+        return out
 
     async def classify(self, posts: list[dict]) -> list[str]:
         labels = []

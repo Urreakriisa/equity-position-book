@@ -182,6 +182,9 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   weekdays only, against its own average, with the change on the weekday
   before and whether that change is speeding up. Loud crowds go with panic or
   euphoria and quiet ones with apathy; the classified sentiment says which.
+  The same count is also read by the hour (one more request): the busiest
+  New York session hour, the sharpest hour-on-hour jump, and each hour against
+  its usual level on earlier weekdays.
   Four more counts track first-person action phrases tied to a market word
   (capitulation, hedging, dip-buying, excess), per 1,000 market posts. They
   run beside the classified sample so the two can be compared.
