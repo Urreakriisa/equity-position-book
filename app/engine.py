@@ -28,7 +28,8 @@ WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
          "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
-         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey", "attn": "Fear and greed attention (X)"}
+         "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey", "attn": "Fear and greed attention (X)",
+         "cx": "Economic backdrop (FRED)"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
 BREADTH_ETF = "SPY"                   # market breadth is counted over the S&P 500's members
 PRESET_WATCH = ["STX", "MU", "IREN", "USAR", "META", "BABA", "STRL", "TSM", "TTMI", "SIMO"]
@@ -156,6 +157,8 @@ class Engine:
                     await self._fresh("idx", code, 4 * 3600, self._load_index, quiet=True)
                 for code in fred.MARKET:
                     await self._fresh("fs", code, 4 * 3600, self._load_market, quiet=True)
+                for code in fred.CONTEXT:
+                    await self._fresh("cx", code, 12 * 3600, self._load_context, quiet=True)
                 await asyncio.to_thread(self.barometer_tick)
                 await self._fresh("ecal", "", 12 * 3600, self._load_calendar)
                 for s in dict.fromkeys(held + watch):
@@ -356,6 +359,12 @@ class Engine:
 
     async def market_source(self, code):
         return await fred.closes(code, years=1)
+
+    async def _load_context(self, code):
+        return {"c": await self.context_source(code)}
+
+    async def context_source(self, code):
+        return await fred.closes(code, years=3)
 
     # ---- put/call ratio (SPY, from Alpha Vantage) ----------------------------
     PC_SYMBOL, PC_KEEP = "SPY", 260
@@ -770,6 +779,7 @@ class Engine:
         if len(pc) >= barometer.PC_MIN and asof and barometer._days(max(pc), asof) <= barometer.PC_STALE:
             last["pc"] = max(pc)                                    # only while the automatic reading is the one in use
         return {"asof": asof, "spx": spx, "mkt": mkt, "br": br, "pc": pc, "last": last,
+                "ctx": {code: upto((self.store.get(f"cx:{code}") or {}).get("c")) for code in fred.CONTEXT},
                 "leaders": {name: [r[4] for r in rs] for name, rs in rows.items()},
                 "late": {k: d for k, d in last.items() if asof and d < asof}}
 
@@ -795,10 +805,10 @@ class Engine:
         """What followed the past closes most like the latest one (see app/analogs.py). None until every
         measure it needs has loaded."""
         i = self._baro_inputs()
-        key = (i["asof"], tuple(sorted(i["last"].items())))
+        key = (i["asof"], tuple(sorted(i["last"].items())), tuple((k, max(c) if c else "") for k, c in sorted(i["ctx"].items())))
         if self._cache.get("analogs", (None,))[0] != key:
             f = analogs.features(i["spx"], i["mkt"]["VIX"], i["mkt"].get("VIX3M"), i["mkt"]["UST2"], i["br"], i["leaders"])
-            out = analogs.nearest(f, i["asof"]) if f else None
+            out = analogs.nearest(f, i["asof"], backdrop=analogs.context(i["ctx"], sorted(i["spx"]))) if f else None
             if out:
                 wait = [self.INPUT_NAMES[k] for k in ("VIX", "VIX3M", "UST2", "bd", "ld") if k in i["late"]]
                 out["provisional"] = bool(wait)

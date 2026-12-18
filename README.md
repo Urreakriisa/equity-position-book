@@ -138,20 +138,30 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
 - **Similar situations:** a panel on the Barometer tab and the public page shows
   what the S&P 500 did over the next 5, 20 and 60 sessions after the 25 past
   closes most like the latest one: how many rose, the median, the middle half,
-  and the worst and best cases. A close is described by fifteen measures
-  (drawdown, distance from the 60-session low, 5/20/60-session returns, the VIX,
-  its level against its 60-session peak and against the 3-month VIX, RSI, stocks
-  above their 50-day average, new lows, up-volume, the two-year yield against its
-  20-day average, the index against its 200-day average, and the bank and
-  semiconductor ETFs against their 20-day averages) and matched against the
-  library in `app/data/analogs.csv`: every close since December 2007, with
-  breadth from a 250-stock sample of today's S&P 500 members and the index
+  and the worst and best cases, with each close's date, what was happening, the
+  Fed's rate and inflation. A close is described by 21 measures. Fifteen are of
+  the market: drawdown, distance from the 60-session low, 5/20/60-session
+  returns, the VIX, its level against its 60-session peak and against the
+  3-month VIX, RSI, stocks above their 50-day average, new lows, up-volume, the
+  two-year yield against its 20-day average, the index against its 200-day
+  average, and the bank and semiconductor ETFs against their 20-day averages.
+  Six are of the backdrop, from FRED (`DFF`, `DGS10`, `DGS3MO`, `CPIAUCNS`,
+  `UNRATE`): the federal funds rate against six months earlier, the 10-year
+  yield less the 3-month, the 10-year yield against six months earlier,
+  inflation over a year and its change in six months, and unemployment above
+  its twelve-month low. A monthly figure counts only once it would have been
+  published. Until the backdrop series load, the match uses the market measures
+  alone. The library is `app/data/analogs.csv`: every close since December 2007,
+  with breadth from a 250-stock sample of today's S&P 500 members and the index
   proxied by SPY. Analogs are at least ten sessions apart, and only closes whose
   60 sessions had already ended are used. It is not part of the score. Tested
-  walk-forward on 2017-2026 its average outcome had a correlation of about 0.1
-  with what followed at 20 sessions, 0.1 to 0.2 at 60 and none at one session,
-  so it is shown as a range, not a forecast. The library is a fixed file: it
-  does not grow by itself, so rebuild it now and then to add recent closes.
+  walk-forward on 2017-2026, the analogs' average outcome had a correlation
+  with what followed of about 0.1 to 0.2 at 20 sessions and 0.2 to 0.45 at 60
+  (market measures alone: 0.1 and 0.1 to 0.2), and none at one session; on
+  2010-2016, with few years to match against, nothing at 60. So it is shown as
+  a range, not a forecast. The library is a fixed file: it does not grow by
+  itself, so rebuild it now and then to add recent closes. `/healthz` reports
+  the backdrop series as `cx`.
 - A sign with no data is left out and the reading is scored on the remaining
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves

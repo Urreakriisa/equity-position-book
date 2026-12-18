@@ -1070,6 +1070,14 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     assert len(an["cases"]) == 25 and all(c["d"] < asof and c["f60"] is not None for c in an["cases"]) and an["library"]["to"] < asof
     assert all(h["worst"] <= h["low"] <= h["median"] <= h["high"] <= h["best"] and 0 <= h["up"] <= 100 for h in an["horizons"])
     assert an["now"]["vix"] == 21.0 and "not as a forecast" in an["skill"] and an == eng.barometer()["analogs"]
+    assert an["context"] is False and an["measures"] == 15                      # no backdrop series loaded yet: the market measures alone
+    months = [f"{y}-{m:02d}-01" for y in (2024, 2025, 2026) for m in range(1, 13)]
+    for code, c in (("FF", {d: 4.0 for d in days}), ("T10", {d: 4.5 for d in days}), ("T3M", {d: 4.2 for d in days}),
+                    ("CPI", {d: 300.0 + i for i, d in enumerate(months)}), ("UNEMP", {d: 4.1 for d in months})):
+        eng.store.put(f"cx:{code}", {"c": {**c, later: 9.9}})
+    full = eng.barometer_analogs()
+    assert full["context"] is True and full["measures"] == 21 and full["now"]["fed"] == 4.0 and full["now"]["fed6"] == 0 and full["now"]["curve"] == 0.3
+    assert full["now"]["jobless"] == 4.1 and 3 < full["now"]["inflation"] < 5 and all("episode" in c and "inflation" in c for c in full["cases"])
 
     # an input that has not reached the close: the signs that read it and the reading are provisional
     eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < asof}})
@@ -1124,7 +1132,7 @@ def test_analogs(tmp_path):
     import csv, datetime as dt, math
     from app import analogs as an
     lib = an.library()
-    assert len(lib["d"]) > 4500 and lib["d"] == sorted(lib["d"]) and lib["d"][0] == "2007-12-04" and len(lib["x"][0]) == 15
+    assert len(lib["d"]) > 4500 and lib["d"] == sorted(lib["d"]) and lib["d"][0] == "2007-12-04" and len(lib["x"][0]) == 21 and len(lib["shown"]["ffl"]) == len(lib["d"])
     assert all(math.isfinite(v) for r in lib["x"] for v in r) and all(abs(sum(c) / len(c)) < 1e-6 for c in zip(*lib["z"]))
     assert [i for i, v in enumerate(lib["out"][60]) if v is None] == list(range(len(lib["d"]) - 59, len(lib["d"])))      # only the latest closes have no outcome yet
     days = [(dt.date(2020, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(300)]
@@ -1141,15 +1149,35 @@ def test_analogs(tmp_path):
     path = tmp_path / "lib.csv"
     with path.open("w", newline="") as fh:
         w = csv.writer(fh)
-        w.writerow(["d", *an.FEATURES, "f5", "f20", "f60"])
+        w.writerow(["d", *an.FEATURES, *an.CONTEXT, "f5", "f20", "f60", "ffl", "une"])
         for i in range(260):
-            w.writerow([f"d{i:03d}", i, *[0] * 14, 1, i % 7 - 3, "" if i >= 200 else i - 100])
+            w.writerow([f"d{i:03d}", i, *[0] * 14, 260 - i, *[0] * 5, 1, i % 7 - 3, "" if i >= 200 else i - 100, 2.5, 4.0])
     small = an.library(path)
     got = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d230", small, k=5, gap=10)
     assert [c["d"] for c in got["cases"]] == ["d080", "d090", "d100", "d110", "d120"] and got["n"] == 5      # nearest first, then ten sessions apart
     h60 = got["horizons"][2]
     assert (h60["worst"], h60["low"], h60["median"], h60["high"], h60["best"], h60["up"]) == (-20, -10, 0, 10, 20, 40) and got["horizons"][0]["up"] == 100
     assert got["library"] == {"from": "d000", "to": "d169", "closes": 170}
+    assert got["context"] is False and got["measures"] == 15 and got["skill"] == an.SKILL_MARKET and got["cases"][0]["fed"] == 2.5
+    # with a backdrop the economy counts too: here the first backdrop measure pulls the match towards later rows
+    env = {**{k: 0 for k in an.CONTEXT}, "ff6": 260 - 130, "ffl": 3.0, "une": 4.1}
+    both = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d230", small, k=5, gap=10, backdrop=env)
+    assert [c["d"] for c in both["cases"]] == ["d095", "d105", "d115", "d125", "d135"] and both["context"] is True and both["measures"] == 21
+    assert both["now"]["fed"] == 3.0 and both["now"]["fed6"] == 130 and both["now"]["jobless"] == 4.1 and both["skill"] == an.SKILL
+    assert an.episode("2008-10-10") == "Global financial crisis" and an.episode("2020-03-23") == "Pandemic crash and rebound" and an.episode("2017-06-01") is None
+    # the backdrop measures: a monthly figure counts only once published, and a missing month is filled between its neighbours
+    sess = [(dt.date(2025, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(400)]
+    daily = lambda a, b: {d: (a if i < 300 else b) for i, d in enumerate(sess)}
+    mon = [f"{2023 + (m // 12)}-{m % 12 + 1:02d}-01" for m in range(38)]
+    cpi = {d: 100.0 * 1.002 ** i for i, d in enumerate(mon)}
+    un = {d: 4.0 + (0.5 if d == "2025-12-01" else 0) for d in mon}
+    del cpi["2025-06-01"]
+    cx = an.context({"FF": daily(4.0, 4.5), "T10": daily(4.2, 4.6), "T3M": daily(4.1, 4.3), "CPI": cpi, "UNEMP": un}, sess)
+    assert cx["ff6"] == 0.5 and abs(cx["crv"] - 0.3) < 1e-9 and abs(cx["t10"] - 0.4) < 1e-9 and cx["ffl"] == 4.5
+    assert abs(cx["cpi"] - (1.002 ** 12 - 1) * 100) < 1e-3 and abs(cx["cpi6"]) < 1e-3
+    assert cx["une"] == 4.5 and cx["job"] == 0.5                      # sess ends 2026-02-04: December's figure is out, January's is not
+    assert an.context({"FF": daily(4.0, 4.5), "T10": daily(4.2, 4.6), "T3M": {}, "CPI": cpi, "UNEMP": un}, sess) is None
+    assert an.context({"FF": daily(4.0, 4.5), "T10": daily(4.2, 4.6), "T3M": daily(4.1, 4.3), "CPI": cpi, "UNEMP": un}, sess[:100]) is None
     early = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d150", small, k=5, gap=10)      # only closes whose 60 sessions had ended by then
     assert max(c["d"] for c in early["cases"]) <= "d089" and an.nearest({k: 0 for k in an.FEATURES}, "d065", small) is None
 

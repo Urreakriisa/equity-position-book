@@ -37,8 +37,13 @@ def parse(text: str) -> dict[str, float]:
 MARKET = {"VIX": "VIXCLS", "UST2": "DGS2", "HY": "BAMLH0A0HYM2", "VIX3M": "VXVCLS"}
 
 
+# The economic backdrop for the similar-situations panel: the federal funds rate, the 10-year and
+# 3-month Treasury yields (daily), and consumer prices and the unemployment rate (monthly).
+CONTEXT = {"FF": "DFF", "T10": "DGS10", "T3M": "DGS3MO", "CPI": "CPIAUCNS", "UNEMP": "UNRATE"}
+
+
 async def closes(code: str, years: int = 3) -> dict[str, float]:
-    series = SERIES.get(code) or MARKET.get(code)
+    series = SERIES.get(code) or MARKET.get(code) or CONTEXT.get(code)
     if not series:
         raise AVError("no FRED series for this index")
     start = (dt.date.today() - dt.timedelta(days=365 * years + 30)).isoformat()
