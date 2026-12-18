@@ -653,13 +653,13 @@ class Engine:
     def _baro_put(self, items: list[dict]) -> None:
         self.store.put("baro:hist", {"v": self.HIST_V, "items": sorted(items, key=lambda h: h["d"])[-400:]})
 
-    def _restance(self, items: list[dict]) -> None:
-        """Set each live reading's stance again from the whole series, after a reading changed."""
+    def _restance(self, items: list[dict], start: int = 0) -> None:
+        """Set the stance again, from the whole series, for the live readings from `start` on (a reading changed there)."""
         if not items:
             return
         back = [h for h in self.barometer_trend() if h["est"] and h["d"] < items[0]["d"]]
         sts = self._stances(back + [{"d": h["d"], "score": h["score"], "cov": h.get("cov")} for h in items])[len(back):]
-        for h, x in zip(items, sts):
+        for h, x in list(zip(items, sts))[start:]:
             st = x["st"] if (h.get("cov") or 0) >= barometer.MIN_COVERAGE else barometer.stance(h["score"], h.get("cov") or 0)
             h["stance"], h["exp"] = st["name"], st["exposure"]
 
@@ -676,10 +676,11 @@ class Engine:
         days = sorted(self._spx_closes())
         if not items or not days:
             return
-        asof, changed = days[-1], old
-        for h in items:
+        asof, first = days[-1], 0 if old else None
+        for i, h in enumerate(items):
             if h["d"] >= asof or not (old or h.get("prov")):
                 continue
+            first = i if first is None else first
             r = self._barometer_at(h["d"])
             if r["bull"] is not None and r["asOf"] == h["d"]:
                 h.update({"score": r["bull"], "zone": r["bullZone"], "cov": r["bullCoverage"], "side": r["side"]})
@@ -687,11 +688,10 @@ class Engine:
                 h["prov"] = True
             else:
                 h.pop("prov", None)
-            changed = True
-        if changed:
+        if first is not None:
             if old:                                    # so the reconstruction stops where the live history starts
                 self._baro_put(items)
-            self._restance(items)
+            self._restance(items, first)
             self._baro_put(items)
 
     def _with_indexes(self, trend: list[dict]) -> list[dict]:
