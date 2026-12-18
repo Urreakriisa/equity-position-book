@@ -125,7 +125,16 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   for every S&P 500 member (`TIME_SERIES_DAILY_ADJUSTED`): the whole history the
   first time (about ten minutes), then 100 sessions per stock, about 500
   requests a day. A stock whose closes were restated by a split is reloaded.
-- **Timing:** every reading is end of day. The FRED series run a session behind.
+- **Timing:** every reading is end of day, and every input is cut to the close
+  being scored, so data published later never reaches an earlier reading. The
+  FRED series (VIX, 3-month VIX, two-year yield, credit spread) and the put/call
+  ratio are published a session late. Until they reach the close, the reading
+  is **provisional**: the signs that are waiting say "Provisional: data through
+  …", and so does the stance. It is scored again from data up to that close as
+  the late inputs arrive, becomes final when all are in (or three sessions on),
+  and is never rewritten after that. The paper portfolios use the final reading.
+  The feed lists what is still awaited in `pending` (empty when final).
+- A score that lands on a half rounds up.
 - A sign with no data is left out and the reading is scored on the remaining
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves

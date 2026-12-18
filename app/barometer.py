@@ -481,7 +481,7 @@ def _total(sig: dict, signals: tuple, rules: dict) -> tuple:
         if r["score"] is not None:
             total += w * r["score"]
             weight += w
-    return (round(100 * total / weight) if weight else None), weight, rows
+    return (int(100 * total / weight + 0.5) if weight else None), weight, rows      # halves round up (round() sends them to the even number)
 
 
 def score_top(spx, vix, ust2, hy, br, leaders, manual, est_up, today: str, drawdown: float | None, auto: dict | None = None) -> dict:

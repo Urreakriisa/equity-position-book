@@ -961,7 +961,8 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending"}
+    assert f["pending"] == [] and b["pending"] == [] and "Provisional" not in f["summary"][0]["why"]      # every input reaches the close: a final reading
     bt = f["backtest"]
     assert bt and [w["sessions"] for w in bt] == sorted({w["sessions"] for w in bt}) and bt[0]["sessions"] == 30 and bt[0]["asked"] == 30
     for w in bt:
@@ -1023,6 +1024,91 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert not any(e.get("kind") == "barometer" for e in st["alertEvents"])
     page = client.get("/").text
     assert 'data-tab="barometer"' in page and 'id="tab-barometer"' in page
+
+
+def test_barometer_reads_every_input_at_its_own_close(client):
+    """No input may run ahead of the close being scored, a reading whose inputs lag is provisional,
+    and a reading is settled once: never rewritten with a later session's data."""
+    from app import barometer as bm
+    eng, fake = client.engine, client.fake
+    eng.breadth_pause = 0
+    fake.members = [f"B{i:02d}" for i in range(60)]
+    days = [r[0] for r in fake._rows("SPY")]
+    eng.market = {"VIX": {d: 36.0 if i == len(days) - 12 else 21.0 for i, d in enumerate(days)},
+                  "UST2": {d: 4.6 for d in days}, "HY": {d: 3.5 for d in days}}
+    async def feeds():
+        for s in eng.etfs() + ["KBE", "SOXX"]:
+            await eng._ensure_history(s)
+        for code in ("SPX", "NDX"):
+            await eng._fresh("idx", code, 0, eng._load_index)
+        for code in eng.market:
+            await eng._fresh("fs", code, 0, eng._load_market)
+    asyncio.run(feeds())
+    asyncio.run(eng.breadth_pass())
+    asof, prev, later = days[-1], days[-2], "2999-01-04"
+    sig = lambda b: {x["key"]: (x["score"], x["reading"]) for x in b["signals"] + b["top"]["signals"]}
+    base = eng._barometer_at()
+    assert base["asOf"] == asof and base["pending"] == [] and not any("through" in x for x in base["signals"])
+
+    # a later session's data, already in the store, never reaches this close's reading
+    vix, br = eng.store.get("fs:VIX")["c"], eng.store.get("baro:breadth")
+    eng.store.put("fs:VIX", {"c": {**vix, later: 99.0}})
+    eng.store.put("baro:breadth", {**br, "end": asof, "dates": br["dates"][1:], **{f: br[f][1:] for f in ("above50", "lows", "upvol")}})
+    want = eng._barometer_at()
+    eng.store.put("baro:breadth", {**br, "end": later, "dates": br["dates"][1:] + [later],
+                                   "above50": br["above50"][1:] + [0.0], "lows": br["lows"][1:] + [90.0], "upvol": br["upvol"][1:] + [99.0]})
+    for etf in ("KBE", "SOXX"):
+        h = eng.store.get(f"hist:{etf}")
+        eng.store.put(f"hist:{etf}", {**h, "rows": h["rows"] + [[later, 1, 1, 1, 1]]})
+    got = eng._barometer_at()
+    assert sig(got) == sig(want) and got["bull"] == want["bull"] and got["pending"] == [] and sig(got)["vixSpike"] == sig(base)["vixSpike"]
+    eng.store.put("baro:breadth", br)
+
+    # an input that has not reached the close: the signs that read it and the reading are provisional
+    eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < asof}})
+    late = eng.barometer_tick()
+    by = {x["key"]: x for x in late["signals"] + late["top"]["signals"]}
+    assert late["pending"] == [{"key": "VIX", "name": "the VIX", "through": prev}]
+    assert by["vixSpike"]["through"] == prev and by["vixSpike"]["detail"].endswith(f"Provisional: data through {prev}.") and by["lowVol"]["through"] == prev
+    assert "through" not in by["washout"] and "through" not in by["ust2"] and "Provisional: the VIX has not been published" in late["stance"]["why"]
+    assert eng._baro_hist()[-1]["d"] == asof and eng._baro_hist()[-1]["prov"] is True
+    feed = client.get("/api/barometer/feed").json()
+    assert feed["pending"][0]["through"] == prev and "Provisional" in feed["summary"][0]["why"]
+    # the late value arrives: the same close is scored again and is final
+    eng.store.put("fs:VIX", {"c": vix})
+    final = eng.barometer_tick()
+    assert final["pending"] == [] and "prov" not in eng._baro_hist()[-1] and eng._baro_hist()[-1]["score"] == base["bull"]
+
+    # an earlier close left provisional is settled from data up to that close; a final one is never touched
+    was = eng._barometer_at(prev)
+    assert was["asOf"] == prev and was["pending"] == []
+    eng.store.put("baro:hist", {"v": eng.HIST_V, "items": [
+        {"d": days[-3], "score": 1, "zone": "Too early", "cov": 90, "side": "bottom", "stance": "Neutral", "exp": 0.0},
+        {"d": prev, "score": 2, "zone": "Too early", "cov": 90, "side": "bottom", "stance": "Neutral", "exp": 0.0, "prov": True}]})
+    eng.barometer_tick()
+    h = {x["d"]: x for x in eng._baro_hist()}
+    assert h[days[-3]]["score"] == 1 and h[prev]["score"] == was["bull"] and "prov" not in h[prev] and list(h) == [days[-3], prev, asof]
+    assert h[prev]["stance"] in ("Neutral", "Conservative long", "Aggressive long") and h[prev]["exp"] in (0.0, 0.25, 0.5, 0.75, 1.0)
+    # still waiting, but SETTLE_AFTER sessions on: closed as it stands
+    eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < days[-5]}})
+    eng.store.put("baro:hist", {"v": eng.HIST_V, "items": [{**h[days[-3]], "d": days[-4], "prov": True}, {**h[days[-3]], "d": prev, "prov": True}]})
+    eng.barometer_tick()
+    h = {x["d"]: x for x in eng._baro_hist()}
+    assert "prov" not in h[days[-4]] and h[prev]["prov"] is True and h[asof]["prov"] is True
+    eng.store.put("fs:VIX", {"c": vix})
+
+    # a history kept by the build that mixed dates is scored again in place, once
+    eng.store.put("baro:hist", {"v": eng.HIST_RESCORE, "items": [
+        {"d": prev, "score": 99, "zone": "Confirmed", "cov": 100, "side": "bottom", "stance": "Aggressive long", "exp": 1.0}]})
+    assert eng._baro_hist() == []
+    eng.barometer_tick()
+    kept = eng.store.get("baro:hist")
+    assert kept["v"] == eng.HIST_V and [x["d"] for x in kept["items"]] == [prev, asof]
+    assert kept["items"][0]["score"] == was["bull"] and kept["items"][0]["cov"] == was["bullCoverage"] and "prov" not in kept["items"][0]
+
+    # halves round up
+    total = lambda a, b: bm._total({"x": {"score": 1}, "y": {"score": 0}}, (("x", "g", "n", a), ("y", "g", "n", b)), {"x": "", "y": ""})[0]
+    assert total(1, 199) == 1 and total(93, 107) == 47 and total(91, 109) == 46 and total(1, 1) == 50
 
 
 def test_social_sentiment_index(client):

@@ -133,7 +133,7 @@ async function load(){
   $('regime').textContent=m.regime||'';
   $('stance').textContent=m.stance+(m.exposure?` (${Math.abs(m.exposure*100)}% long)`:' (in cash)');$('why').textContent=m.why||'';
   if(m.outlook){$('outlook').textContent=m.outlook;$('outlook').className='chip '+(m.outlook.includes('buy')?'t2':m.outlook.includes('sell')?'t0':'');$('outlookWhy').textContent=m.outlookWhy||'';$('outlookP').hidden=false}
-  $('asof').textContent=`Close of ${day(m.asOf)}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
+  $('asof').textContent=`Close of ${day(m.asOf)}${(f.pending||[]).length?' (provisional)':''}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
   $('reading').hidden=false;
   HIST=f.history||[];
   if(HIST.length){$('trend').hidden=false;document.querySelectorAll('#rng button').forEach(b=>b.onclick=()=>{RANGE=b.dataset.n==='all'?'all':+b.dataset.n;trend()});trend();addEventListener('resize',trend)}

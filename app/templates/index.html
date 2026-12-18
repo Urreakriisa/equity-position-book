@@ -873,7 +873,7 @@ function baroTop(B){
   <p class="baroP">Hypothetical stance: <b>${esc((B.stance||{}).name||'—')}</b> (${esc(baroExp((B.stance||{}).exposure))}). <span class="mut">${esc((B.stance||{}).why||'')}</span></p>
   ${(B.stance||{}).outlook?`<p class="baroP"><span class="chip ${B.stance.outlook.label.includes('buy')?'up':B.stance.outlook.label.includes('sell')?'dn':''}" style="font-size:13px;padding:3px 9px;font-family:var(--sans);font-weight:700">${esc(B.stance.outlook.label)}</span> <span class="mut">${esc(B.stance.outlook.why)}</span></p>`:''}
   <p class="baroP">${esc(B.regime||'')} ${met} of ${sig.length} ${what} signs met, ${half} partly${na?`, ${na} not measured`:''}.${B.side==='top'&&B.top.score!=null?` The reading is 100 minus the top score of ${B.top.score}.`:''}</p>
-  <p class="baroP mut">${ix.last?`S&amp;P 500 ${ix.last.toLocaleString('en-US',{maximumFractionDigits:0})}, one-year high ${ix.high.toLocaleString('en-US',{maximumFractionDigits:0})}. `:''}${B.asOf?`Close of ${esc(B.asOf)}.`:''}${B.bullCoverage<100&&B.bull!=null?` Scored on ${B.bullCoverage}% of the weights.`:''}</p></div>`;
+  <p class="baroP mut">${ix.last?`S&amp;P 500 ${ix.last.toLocaleString('en-US',{maximumFractionDigits:0})}, one-year high ${ix.high.toLocaleString('en-US',{maximumFractionDigits:0})}. `:''}${B.asOf?`Close of ${esc(B.asOf)}${(B.pending||[]).length?' (provisional)':''}.`:''}${B.bullCoverage<100&&B.bull!=null?` Scored on ${B.bullCoverage}% of the weights.`:''}</p></div>`;
 }
 function baroTable(B,part,groups){
   let h='<thead><tr><th style="text-align:left">Sign</th><th>Reading</th><th>Status</th><th>Weight</th></tr></thead><tbody>';

@@ -621,7 +621,7 @@ class Engine:
                 if r["bull"] is not None and r["bullCoverage"] >= 50:
                     back.append({"d": d, "score": r["bull"], "side": r["side"], "cov": r["bullCoverage"], "est": True})
             self._cache["trend"] = (key, back)
-        return self._cache["trend"][1] + [{"d": h["d"], "score": h["score"], "side": h.get("side"), "cov": h.get("cov"), "est": False} for h in live]
+        return self._cache["trend"][1] + [{"d": h["d"], "score": h["score"], "side": h.get("side"), "cov": h.get("cov"), "est": False, **({"prov": True} if h.get("prov") else {})} for h in live]
 
     def barometer_backtest(self, windows=(30, 60, 90, 120)) -> list[dict]:
         """What following the stance would have turned $1,000 into over the last N sessions, on each index.
@@ -642,11 +642,57 @@ class Engine:
                 out.append(row)
         return out
 
-    HIST_V = 2          # bumped when the stance rules change, which restarts the live history and paper portfolios
+    HIST_V = 3          # bumped when the stance rules change, which restarts the live history and paper portfolios
+    HIST_RESCORE = 2    # an older history that is re-scored in place, not dropped (see _baro_settle)
+    SETTLE_AFTER = 3    # sessions after which a reading still waiting for late data is closed as it stands
 
     def _baro_hist(self) -> list[dict]:
         h = self.store.get("baro:hist") or {}
         return (h.get("items") or []) if h.get("v") == self.HIST_V else []
+
+    def _baro_put(self, items: list[dict]) -> None:
+        self.store.put("baro:hist", {"v": self.HIST_V, "items": sorted(items, key=lambda h: h["d"])[-400:]})
+
+    def _restance(self, items: list[dict]) -> None:
+        """Set each live reading's stance again from the whole series, after a reading changed."""
+        if not items:
+            return
+        back = [h for h in self.barometer_trend() if h["est"] and h["d"] < items[0]["d"]]
+        sts = self._stances(back + [{"d": h["d"], "score": h["score"], "cov": h.get("cov")} for h in items])[len(back):]
+        for h, x in zip(items, sts):
+            st = x["st"] if (h.get("cov") or 0) >= barometer.MIN_COVERAGE else barometer.stance(h["score"], h.get("cov") or 0)
+            h["stance"], h["exp"] = st["name"], st["exposure"]
+
+    def _baro_settle(self) -> None:
+        """Close the readings of earlier sessions that were still waiting for late data.
+        A reading is provisional while an input (the FRED series, put/call) has not reached its
+        close; it is scored again with data up to that close only, and becomes final when
+        every input has arrived or SETTLE_AFTER sessions have passed. A final reading is never
+        scored again. A history kept by an earlier build, whose readings mixed dates, is
+        re-scored once the same way."""
+        raw = self.store.get("baro:hist") or {}
+        old = raw.get("v") == self.HIST_RESCORE
+        items = [dict(h) for h in raw.get("items") or []] if old or raw.get("v") == self.HIST_V else []
+        days = sorted(self._spx_closes())
+        if not items or not days:
+            return
+        asof, changed = days[-1], old
+        for h in items:
+            if h["d"] >= asof or not (old or h.get("prov")):
+                continue
+            r = self._barometer_at(h["d"])
+            if r["bull"] is not None and r["asOf"] == h["d"]:
+                h.update({"score": r["bull"], "zone": r["bullZone"], "cov": r["bullCoverage"], "side": r["side"]})
+            if r["pending"] and sum(1 for d in days if d > h["d"]) < self.SETTLE_AFTER:
+                h["prov"] = True
+            else:
+                h.pop("prov", None)
+            changed = True
+        if changed:
+            if old:                                    # so the reconstruction stops where the live history starts
+                self._baro_put(items)
+            self._restance(items)
+            self._baro_put(items)
 
     def _with_indexes(self, trend: list[dict]) -> list[dict]:
         """The trend series with each session's index closes, for the overlay on the chart."""
@@ -682,21 +728,71 @@ class Engine:
         if b["bull"] is not None and b["asOf"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
             series = [h for h in self.barometer_trend() if h["d"] < b["asOf"]] + [{"d": b["asOf"], "score": b["bull"], "cov": b["bullCoverage"]}]
             b["stance"] = self._stances(series)[-1]["st"]
+        if b["pending"]:
+            b["stance"] = {**b["stance"], "why": (b["stance"].get("why") or "") + self._provisional_note(b)}
         return b
 
+    # Which dated input each sign reads, for marking a sign whose input has not reached the close yet.
+    SIGN_INPUT = {"vixSpike": ("VIX",), "vixDiv": ("VIX",), "volCurve": ("VIX", "VIX3M"), "ust2": ("UST2",), "credit": ("HY",),
+                  "washout": ("bd",), "lowsDiv": ("bd",), "thrust": ("bd",), "zweig": ("bd",), "leaders": ("ld",), "putCall": ("pc",),
+                  "lowVol": ("VIX",), "volTurn": ("VIX",), "ust2Up": ("UST2",), "creditWide": ("HY",),
+                  "narrow": ("bd",), "lowsRise": ("bd",), "downDay": ("bd",), "leadersDown": ("ld",), "putCallLow": ("pc",)}
+    INPUT_NAMES = {"VIX": "the VIX", "VIX3M": "the 3-month VIX", "UST2": "the two-year yield", "HY": "the credit spread",
+                   "bd": "market breadth", "ld": "the bank and semiconductor ETFs", "pc": "the put/call ratio"}
+
     def _barometer_raw(self) -> dict:
-        mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") for code in fred.MARKET}
-        done = last_session()
-        leaders = {name: [r[4] for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or [] if r[0] <= done]
-                   for name, etf in LEADERS.items()}
+        return self._barometer_at()
+
+    def _barometer_at(self, day: str | None = None) -> dict:
+        """One reading with every input cut to the close being scored (the latest S&P 500 close, or
+        `day`), so nothing published later can leak into it. 'pending' lists the inputs that have not
+        reached that close yet: while it is not empty the reading is provisional."""
+        spx = self._spx_closes()
+        if day:
+            spx = {d: v for d, v in spx.items() if d <= day}
+        asof = max(spx) if spx else None
+        upto = lambda series: {d: v for d, v in (series or {}).items() if asof is None or d <= asof}
+        mkt = {code: upto((self.store.get(f"fs:{code}") or {}).get("c")) for code in fred.MARKET}
+        last = {code: max(c) for code, c in mkt.items() if c}
+        br = self.store.get("baro:breadth") or None
+        if br and asof and (br.get("end") or "") > asof:           # breadth already counted for a later session
+            dates = br.get("dates") or []
+            ahead = sum(1 for x in dates if x and x > asof)
+            keep = [x for x in dates if x and x <= asof]
+            br = ({**br, "end": keep[-1], "dates": dates[:len(dates) - ahead],
+                   **{f: br[f][:len(br[f]) - ahead] for f in ("above50", "lows", "upvol")}} if keep else None)
+        if br and br.get("end"):
+            last["bd"] = br["end"]
+        rows = {name: [r for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or [] if asof is None or r[0] <= asof]
+                for name, etf in LEADERS.items()}
+        if all(rows.values()):
+            last["ld"] = min(rs[-1][0] for rs in rows.values())
+        pc = upto(self.pc_series())
+        if len(pc) >= barometer.PC_MIN and asof and barometer._days(max(pc), asof) <= barometer.PC_STALE:
+            last["pc"] = max(pc)                                    # only while the automatic reading is the one in use
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
-        return barometer.score(self._spx_closes(), mkt["VIX"], mkt["UST2"], mkt["HY"],
-                               self.store.get("baro:breadth"), leaders, self.barometer_manual(),
-                               barometer.estimates_up([e for e in ests if e]), now_ny().date().isoformat(), self.pc_series(),
-                               mkt.get("VIX3M"))
+        today = now_ny().date().isoformat() if day is None else day
+        b = barometer.score(spx, mkt["VIX"], mkt["UST2"], mkt["HY"], br, {name: [r[4] for r in rs] for name, rs in rows.items()},
+                            self.barometer_manual(), barometer.estimates_up([e for e in ests if e]), today, pc, mkt.get("VIX3M"))
+        late = {k: d for k, d in last.items() if asof and d < asof}
+        for x in b["signals"] + b["top"]["signals"]:
+            behind = [late[k] for k in self.SIGN_INPUT.get(x["key"], ()) if k in late]
+            if behind and x["score"] is not None:
+                x["through"] = min(behind)
+                x["detail"] = f'{x["detail"]} Provisional: data through {x["through"]}.'.strip()
+        b["pending"] = [{"key": k, "name": self.INPUT_NAMES[k], "through": d} for k, d in late.items()]
+        return b
+
+    def _provisional_note(self, b: dict) -> str:
+        names = [p["name"] for p in b["pending"]]
+        text = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+        return f" Provisional: {text} {'has' if len(names) == 1 else 'have'} not been published for this close yet; the reading is final once {'it arrives' if len(names) == 1 else 'they arrive'}."
 
     def barometer_tick(self) -> dict:
-        """Recompute, keep one reading per session, and alert when the zone changes."""
+        """Recompute, keep one reading per session, and alert when the zone changes.
+        The latest close's reading is rewritten as its late inputs arrive, always from data up to
+        that close; once a newer close exists it is settled by _baro_settle and left alone."""
+        self._baro_settle()
         b = self.barometer_now()
         if b["bull"] is None or not b["asOf"]:
             return b
@@ -706,9 +802,10 @@ class Engine:
         st = b["stance"]
         entry = {"d": b["asOf"], "score": b["bull"], "zone": b["bullZone"], "cov": b["bullCoverage"], "side": b["side"],
                  "stance": st["name"], "exp": st["exposure"]}
+        if b["pending"]:
+            entry["prov"] = True                       # an input has not reached this close yet: see _baro_settle
         if same != entry:
-            hist = [h for h in hist if h["d"] < b["asOf"]] + [entry]      # also drops a reading taken mid-session
-            self.store.put("baro:hist", {"v": self.HIST_V, "items": sorted(hist, key=lambda h: h["d"])[-400:]})
+            self._baro_put([h for h in hist if h["d"] < b["asOf"]] + [entry])      # also drops a reading taken mid-session
         # One alert when the hypothetical stance changes from the previous session's.
         if prev and prev.get("stance") and prev["stance"] != st["name"] and b["bullCoverage"] >= barometer.MIN_COVERAGE:
             self._fire({"id": f'baro-{b["asOf"]}-{st["name"]}', "kind": "barometer", "ticker": "MARKET",
@@ -775,6 +872,7 @@ class Engine:
                            {"ndx": r["spx"], "ndxChange": r["chg"], "ndxPortfolio": r["value"], "ndxBuyAndHold": r["bench"]})
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
+                "pending": b["pending"],          # inputs not yet published for this close; empty when the reading is final
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
