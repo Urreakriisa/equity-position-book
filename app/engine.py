@@ -8,7 +8,7 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import afterhours, analytics, barometer, build, econ, fred, ideas, social
+from . import afterhours, analogs, analytics, barometer, build, econ, fred, ideas, social
 from .av import AVError
 from .store import Store
 
@@ -743,10 +743,9 @@ class Engine:
     def _barometer_raw(self) -> dict:
         return self._barometer_at()
 
-    def _barometer_at(self, day: str | None = None) -> dict:
-        """One reading with every input cut to the close being scored (the latest S&P 500 close, or
-        `day`), so nothing published later can leak into it. 'pending' lists the inputs that have not
-        reached that close yet: while it is not empty the reading is provisional."""
+    def _baro_inputs(self, day: str | None = None) -> dict:
+        """Every dated input cut to the close being scored (the latest S&P 500 close, or `day`), so nothing
+        published later can leak into it; 'last' is the latest date each one reaches."""
         spx = self._spx_closes()
         if day:
             spx = {d: v for d, v in spx.items() if d <= day}
@@ -770,11 +769,19 @@ class Engine:
         pc = upto(self.pc_series())
         if len(pc) >= barometer.PC_MIN and asof and barometer._days(max(pc), asof) <= barometer.PC_STALE:
             last["pc"] = max(pc)                                    # only while the automatic reading is the one in use
+        return {"asof": asof, "spx": spx, "mkt": mkt, "br": br, "pc": pc, "last": last,
+                "leaders": {name: [r[4] for r in rs] for name, rs in rows.items()},
+                "late": {k: d for k, d in last.items() if asof and d < asof}}
+
+    def _barometer_at(self, day: str | None = None) -> dict:
+        """One reading from inputs cut to the close being scored. 'pending' lists the inputs that have
+        not reached that close yet: while it is not empty the reading is provisional."""
+        i = self._baro_inputs(day)
+        mkt, late = i["mkt"], i["late"]
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
         today = now_ny().date().isoformat() if day is None else day
-        b = barometer.score(spx, mkt["VIX"], mkt["UST2"], mkt["HY"], br, {name: [r[4] for r in rs] for name, rs in rows.items()},
-                            self.barometer_manual(), barometer.estimates_up([e for e in ests if e]), today, pc, mkt.get("VIX3M"))
-        late = {k: d for k, d in last.items() if asof and d < asof}
+        b = barometer.score(i["spx"], mkt["VIX"], mkt["UST2"], mkt["HY"], i["br"], i["leaders"],
+                            self.barometer_manual(), barometer.estimates_up([e for e in ests if e]), today, i["pc"], mkt.get("VIX3M"))
         for x in b["signals"] + b["top"]["signals"]:
             behind = [late[k] for k in self.SIGN_INPUT.get(x["key"], ()) if k in late]
             if behind and x["score"] is not None:
@@ -783,6 +790,21 @@ class Engine:
                 x["detail"] = f'{head}Provisional: data through {x["through"]}.'
         b["pending"] = [{"key": k, "name": self.INPUT_NAMES[k], "through": d} for k, d in late.items()]
         return b
+
+    def barometer_analogs(self) -> dict | None:
+        """What followed the past closes most like the latest one (see app/analogs.py). None until every
+        measure it needs has loaded."""
+        i = self._baro_inputs()
+        key = (i["asof"], tuple(sorted(i["last"].items())))
+        if self._cache.get("analogs", (None,))[0] != key:
+            f = analogs.features(i["spx"], i["mkt"]["VIX"], i["mkt"].get("VIX3M"), i["mkt"]["UST2"], i["br"], i["leaders"])
+            out = analogs.nearest(f, i["asof"]) if f else None
+            if out:
+                wait = [self.INPUT_NAMES[k] for k in ("VIX", "VIX3M", "UST2", "bd", "ld") if k in i["late"]]
+                out["provisional"] = bool(wait)
+                out["waiting"] = wait
+            self._cache["analogs"] = (key, out)
+        return self._cache["analogs"][1]
 
     def _provisional_note(self, b: dict) -> str:
         names = [p["name"] for p in b["pending"]]
@@ -829,6 +851,7 @@ class Engine:
                 "topGroups": [{"key": k, "name": n, "note": t} for k, n, t in barometer.TOP_GROUPS],
                 "manual": {k: {**spec, **(self.barometer_manual().get(k) or {})} for k, spec in barometer.MANUAL.items()},
                 "history": self._baro_hist(),
+                "analogs": self.barometer_analogs(),
                 "trend": self._with_indexes(self.barometer_trend()),
                 "backtest": self.barometer_backtest(),
                 "stances": [{"from": f, "name": n, "exposure": e} for f, n, e in reversed(barometer.STANCES)],
@@ -874,6 +897,7 @@ class Engine:
         book = [r for r in sorted(by.values(), key=lambda r: r["date"]) if "portfolio" in r and "ndxPortfolio" in r]
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
                 "pending": b["pending"],          # inputs not yet published for this close; empty when the reading is final
+                "analogs": b["analogs"],          # what followed the most similar past closes; None until its data has loaded
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],

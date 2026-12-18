@@ -961,7 +961,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs"}
     assert f["pending"] == [] and b["pending"] == [] and "Provisional" not in f["summary"][0]["why"]      # every input reaches the close: a final reading
     bt = f["backtest"]
     assert bt and [w["sessions"] for w in bt] == sorted({w["sessions"] for w in bt}) and bt[0]["sessions"] == 30 and bt[0]["asked"] == 30
@@ -1035,7 +1035,7 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     fake.members = [f"B{i:02d}" for i in range(60)]
     days = [r[0] for r in fake._rows("SPY")]
     eng.market = {"VIX": {d: 36.0 if i == len(days) - 12 else 21.0 for i, d in enumerate(days)},
-                  "UST2": {d: 4.6 for d in days}, "HY": {d: 3.5 for d in days}}
+                  "UST2": {d: 4.6 for d in days}, "HY": {d: 3.5 for d in days}, "VIX3M": {d: 23.0 for d in days}}
     async def feeds():
         for s in eng.etfs() + ["KBE", "SOXX"]:
             await eng._ensure_history(s)
@@ -1064,9 +1064,17 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     assert sig(got) == sig(want) and got["bull"] == want["bull"] and got["pending"] == [] and sig(got)["vixSpike"] == sig(base)["vixSpike"]
     eng.store.put("baro:breadth", br)
 
+    # similar situations: the same cut inputs, matched against the library of past closes
+    an = client.get("/api/barometer/feed").json()["analogs"]
+    assert an["asOf"] == asof and an["n"] == 25 and [h["sessions"] for h in an["horizons"]] == [5, 20, 60] and an["provisional"] is False
+    assert len(an["cases"]) == 25 and all(c["d"] < asof and c["f60"] is not None for c in an["cases"]) and an["library"]["to"] < asof
+    assert all(h["worst"] <= h["low"] <= h["median"] <= h["high"] <= h["best"] and 0 <= h["up"] <= 100 for h in an["horizons"])
+    assert an["now"]["vix"] == 21.0 and "not as a forecast" in an["skill"] and an == eng.barometer()["analogs"]
+
     # an input that has not reached the close: the signs that read it and the reading are provisional
     eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < asof}})
     late = eng.barometer_tick()
+    assert eng.barometer_analogs()["provisional"] is True and eng.barometer_analogs()["waiting"] == ["the VIX"]
     by = {x["key"]: x for x in late["signals"] + late["top"]["signals"]}
     assert late["pending"] == [{"key": "VIX", "name": "the VIX", "through": prev}]
     assert by["vixSpike"]["through"] == prev and by["vixSpike"]["detail"] == f"Now 21.0. Provisional: data through {prev}." and by["lowVol"]["through"] == prev
@@ -1109,6 +1117,41 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     # halves round up
     total = lambda a, b: bm._total({"x": {"score": 1}, "y": {"score": 0}}, (("x", "g", "n", a), ("y", "g", "n", b)), {"x": "", "y": ""})[0]
     assert total(1, 199) == 1 and total(93, 107) == 47 and total(91, 109) == 46 and total(1, 1) == 50
+
+
+def test_analogs(tmp_path):
+    """Similar situations: the fifteen measures, the library, and the choice of the nearest earlier closes."""
+    import csv, datetime as dt, math
+    from app import analogs as an
+    lib = an.library()
+    assert len(lib["d"]) > 4500 and lib["d"] == sorted(lib["d"]) and lib["d"][0] == "2007-12-04" and len(lib["x"][0]) == 15
+    assert all(math.isfinite(v) for r in lib["x"] for v in r) and all(abs(sum(c) / len(c)) < 1e-6 for c in zip(*lib["z"]))
+    assert [i for i, v in enumerate(lib["out"][60]) if v is None] == list(range(len(lib["d"]) - 59, len(lib["d"])))      # only the latest closes have no outcome yet
+    days = [(dt.date(2020, 1, 1) + dt.timedelta(days=i)).isoformat() for i in range(300)]
+    spx = {d: 100.0 + i for i, d in enumerate(days)}
+    flat = lambda v: {d: v for d in days}
+    br = {"above50": [40.0] * 60, "lows": [1.0] * 60, "upvol": [None] * 15 + [50.0] * 45}
+    f = an.features(spx, flat(20.0), flat(25.0), flat(4.0), br, {"Banks": [10.0] * 30, "Semiconductors": [10.0] * 19 + [11.0]})
+    assert set(f) == set(an.FEATURES) and f["dd"] == 0 and abs(f["low"] - (399 / 340 - 1)) < 1e-12 and abs(f["r5"] - (399 / 394 - 1)) < 1e-12
+    assert f["vpk"] == 1 and f["vts"] == 0.8 and f["y2"] == 0 and f["a50"] == 40 and abs(f["uv"] - 50) < 1e-9 and f["rsi"] == 100
+    assert abs(f["vix"] - math.log(20)) < 1e-12 and abs(f["nl"] - math.log(2)) < 1e-12 and abs(f["ld"] - (11 / 10.05 - 1) / 2) < 1e-12
+    assert an.features({d: spx[d] for d in days[:200]}, flat(20.0), flat(25.0), flat(4.0), br, {"Banks": [1.0] * 30, "Semiconductors": [1.0] * 30}) is None
+    assert an.features(spx, flat(20.0), {}, flat(4.0), br, {"Banks": [1.0] * 30, "Semiconductors": [1.0] * 30}) is None
+    # a small library: row i sits at distance |i - 100| from the query in the first measure
+    path = tmp_path / "lib.csv"
+    with path.open("w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["d", *an.FEATURES, "f5", "f20", "f60"])
+        for i in range(260):
+            w.writerow([f"d{i:03d}", i, *[0] * 14, 1, i % 7 - 3, "" if i >= 200 else i - 100])
+    small = an.library(path)
+    got = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d230", small, k=5, gap=10)
+    assert [c["d"] for c in got["cases"]] == ["d080", "d090", "d100", "d110", "d120"] and got["n"] == 5      # nearest first, then ten sessions apart
+    h60 = got["horizons"][2]
+    assert (h60["worst"], h60["low"], h60["median"], h60["high"], h60["best"], h60["up"]) == (-20, -10, 0, 10, 20, 40) and got["horizons"][0]["up"] == 100
+    assert got["library"] == {"from": "d000", "to": "d169", "closes": 170}
+    early = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d150", small, k=5, gap=10)      # only closes whose 60 sessions had ended by then
+    assert max(c["d"] for c in early["cases"]) <= "d089" and an.nearest({k: 0 for k in an.FEATURES}, "d065", small) is None
 
 
 def test_social_sentiment_index(client):

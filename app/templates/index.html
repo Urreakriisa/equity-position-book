@@ -368,6 +368,13 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
       <div class="status" id="baroS">The barometer loads when you open this tab.</div>
       <div class="baro" id="baroTop"></div>
     </section>
+    <section class="panel" id="baroAnP" hidden>
+      <div class="ph"><h2>What followed similar situations</h2><span class="mut" style="font-size:12px">The range of outcomes after the most similar past closes; not a forecast</span></div>
+      <div class="status" id="baroAnS"></div>
+      <div class="scroll"><table id="baroAn"></table></div>
+      <details style="padding:10px 16px 0"><summary id="baroAnSum" style="cursor:pointer;font-weight:600;font-size:13px">The closes</summary><div class="scroll" style="margin:8px -16px 0"><table id="baroAnC"></table></div></details>
+      <p class="note" id="baroAnN" style="margin:0;padding:10px 16px 14px"></p>
+    </section>
     <section class="panel">
       <div class="ph"><h2>Social sentiment index (X)</h2><span class="mut" style="font-size:12px">Our own index; collecting, not scored yet</span></div>
       <div class="pb" id="baroSoc"></div>
@@ -875,6 +882,15 @@ function baroTop(B){
   <p class="baroP">${esc(B.regime||'')} ${met} of ${sig.length} ${what} signs met, ${half} partly${na?`, ${na} not measured`:''}.${B.side==='top'&&B.top.score!=null?` The reading is 100 minus the top score of ${B.top.score}.`:''}</p>
   <p class="baroP mut">${ix.last?`S&amp;P 500 ${ix.last.toLocaleString('en-US',{maximumFractionDigits:0})}, one-year high ${ix.high.toLocaleString('en-US',{maximumFractionDigits:0})}. `:''}${B.asOf?`Close of ${esc(B.asOf)}${(B.pending||[]).length?' (provisional)':''}.`:''}${B.bullCoverage<100&&B.bull!=null?` Scored on ${B.bullCoverage}% of the weights.`:''}</p></div>`;
 }
+function baroAnalogs(A){
+  $('baroAnP').hidden=!A;if(!A)return;
+  const sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%',td=v=>`<td class="num ${cls(v)}">${sg(v)}</td>`;
+  $('baroAnS').textContent=`The ${A.n} past closes most like the ${A.asOf} close: S&P 500 ${Math.abs(A.now.drawdown)}% below its one-year high, VIX ${A.now.vix}, ${A.now.above50}% of stocks above their 50-day average. Matched on fifteen measures against ${A.library.closes.toLocaleString('en-US')} closes since ${A.library.from}.`+(A.provisional?` Provisional: ${A.waiting.join(', ')} not yet published for this close.`:'');
+  $('baroAn').innerHTML='<thead><tr><th style="text-align:left">S&amp;P 500, next</th><th>Rose</th><th>Median</th><th>Middle half</th><th>Worst</th><th>Best</th></tr></thead><tbody>'+A.horizons.map(h=>`<tr><td style="text-align:left">${h.sessions} sessions</td><td class="num">${h.up}%</td>${td(h.median)}<td class="num">${sg(h.low)} to ${sg(h.high)}</td>${td(h.worst)}${td(h.best)}</tr>`).join('')+'</tbody>';
+  $('baroAnSum').textContent=`The ${A.n} closes and what followed each`;
+  $('baroAnC').innerHTML='<thead><tr><th style="text-align:left">Close</th><th>Below high</th><th>VIX</th><th>Next 5</th><th>Next 20</th><th>Next 60</th></tr></thead><tbody>'+A.cases.map(c=>`<tr><td class="num" style="text-align:left">${esc(c.d)}</td><td class="num">${sg(c.drawdown)}</td><td class="num">${c.vix}</td>${td(c.f5)}${td(c.f20)}${td(c.f60)}</tr>`).join('')+'</tbody>';
+  $('baroAnN').textContent=A.skill+' The same starting point has led to very different outcomes, so the worst and best cases matter as much as the median.';
+}
 function baroTable(B,part,groups){
   let h='<thead><tr><th style="text-align:left">Sign</th><th>Reading</th><th>Status</th><th>Weight</th></tr></thead><tbody>';
   for(const g of groups){
@@ -957,9 +973,10 @@ function rBaro(M){
   else{s=`Reading for the ${B.asOf} close.`;
     if(!br.end)s+=br.members?` Market breadth is still loading: ${br.loaded} of ${br.members} S&P 500 stocks so far, so the breadth signs are not measured yet.`:' Market breadth has not started loading yet, so the breadth signs are not measured.';
     else s+=` Breadth counted over ${br.stocks} of ${br.members} S&P 500 stocks through ${br.end}.`;
-    s+=' Volatility, the two-year yield and credit spreads come from FRED and run a session behind.';}
+    s+=' Volatility, the two-year yield and credit spreads come from FRED a session late; until they arrive the reading is provisional.';}
   $('baroS').textContent=s;
   $('baroTop').innerHTML=baroTop(B);
+  baroAnalogs(B.analogs);
   $('baroBk').innerHTML=baroBook(B,$('baroBk').clientWidth-32);
   $('baroSoc').innerHTML=baroSocial(B.social);
   $('baroVs').textContent=baroVs(B);

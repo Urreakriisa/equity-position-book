@@ -41,6 +41,15 @@ details summary{cursor:pointer;font-weight:600} .key{display:flex;gap:6px 14px;f
       <div class="n"><div class="v"><span id="val"></span><small> / 100</small></div><span class="chip" id="zone"></span>
         <p id="regime"></p><p>Hypothetical stance: <b id="stance"></b></p><p class="note" id="why"></p><p id="outlookP" hidden><span class="chip" id="outlook"></span> <span class="note" id="outlookWhy" style="display:inline"></span></p><p class="note" id="asof"></p></div></div>
   </section>
+  <section class="card" id="analogs" hidden>
+    <h2>What followed similar situations</h2>
+    <p id="anaLead" style="margin:0 0 12px"></p>
+    <div class="scroll"><table><thead><tr><th>S&amp;P 500, next</th><th class="num">Rose</th><th class="num">Median</th><th class="num">Middle half</th><th class="num">Worst</th><th class="num">Best</th></tr></thead><tbody id="anaRows"></tbody></table></div>
+    <details style="margin-top:12px"><summary id="anaSum">The closes</summary>
+      <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Close</th><th class="num">Below high</th><th class="num">VIX</th><th class="num">Next 5</th><th class="num">Next 20</th><th class="num">Next 60</th></tr></thead><tbody id="anaCases"></tbody></table></div>
+    </details>
+    <p class="note" id="anaNote" style="margin-top:12px"></p>
+  </section>
   <section class="card" id="trend" hidden>
     <h2>Trend: the reading at each close</h2>
     <div class="rng" id="rng" role="group" aria-label="Sessions shown"><button type="button" data-n="30">30 days</button><button type="button" data-n="60">60 days</button><button type="button" data-n="120">120 days</button><button type="button" data-n="all">All</button></div>
@@ -135,6 +144,18 @@ async function load(){
   if(m.outlook){$('outlook').textContent=m.outlook;$('outlook').className='chip '+(m.outlook.includes('buy')?'t2':m.outlook.includes('sell')?'t0':'');$('outlookWhy').textContent=m.outlookWhy||'';$('outlookP').hidden=false}
   $('asof').textContent=`Close of ${day(m.asOf)}${(f.pending||[]).length?' (provisional)':''}. ${m.met} of ${m.signs} signs met, ${m.partly} partly, ${m.notYet} not yet`+(m.unmeasured?`, ${m.unmeasured} with no reading`:'')+`. Scored on ${m.coverage}% of the weights.`;
   $('reading').hidden=false;
+  const A=f.analogs;
+  if(A){
+    const sg=v=>v==null?'—':(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%',tone=v=>'num '+(v>0?'up':v<0?'dn':'');
+    $('anaLead').textContent=`The ${A.n} past closes most like ${day(A.asOf)}: S&P 500 ${Math.abs(A.now.drawdown)}% below its one-year high, VIX ${A.now.vix}, ${A.now.above50}% of stocks above their 50-day average. Matched on fifteen measures against ${A.library.closes.toLocaleString('en-US')} closes since ${day(A.library.from)}.`+(A.provisional?` Provisional: ${A.waiting.join(', ')} not yet published for this close.`:'');
+    const tb=$('anaRows');tb.replaceChildren();
+    for(const h of A.horizons){const tr=el('tr');tr.append(Object.assign(el('td',null,`${h.sessions} sessions`),{style:'white-space:nowrap'}),el('td','num',`${h.up}%`),el('td',tone(h.median),sg(h.median)),Object.assign(el('td','num',`${sg(h.low)} to ${sg(h.high)}`),{style:'white-space:nowrap'}),el('td',tone(h.worst),sg(h.worst)),el('td',tone(h.best),sg(h.best)));tb.append(tr)}
+    $('anaSum').textContent=`The ${A.n} closes and what followed each`;
+    const tc=$('anaCases');tc.replaceChildren();
+    for(const c of A.cases){const tr=el('tr');tr.append(Object.assign(el('td',null,day(c.d)),{style:'white-space:nowrap'}),el('td','num',sg(c.drawdown)),el('td','num',c.vix),el('td',tone(c.f5),sg(c.f5)),el('td',tone(c.f20),sg(c.f20)),el('td',tone(c.f60),sg(c.f60)));tc.append(tr)}
+    $('anaNote').textContent=A.skill+' The same starting point has led to very different outcomes, so the worst and best cases matter as much as the median.';
+    $('analogs').hidden=false;
+  }
   HIST=f.history||[];
   if(HIST.length){$('trend').hidden=false;document.querySelectorAll('#rng button').forEach(b=>b.onclick=()=>{RANGE=b.dataset.n==='all'?'all':+b.dataset.n;trend()});trend();addEventListener('resize',trend)}
   const top=m.side==='top';

@@ -135,6 +135,23 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   and is never rewritten after that. The paper portfolios use the final reading.
   The feed lists what is still awaited in `pending` (empty when final).
 - A score that lands on a half rounds up.
+- **Similar situations:** a panel on the Barometer tab and the public page shows
+  what the S&P 500 did over the next 5, 20 and 60 sessions after the 25 past
+  closes most like the latest one: how many rose, the median, the middle half,
+  and the worst and best cases. A close is described by fifteen measures
+  (drawdown, distance from the 60-session low, 5/20/60-session returns, the VIX,
+  its level against its 60-session peak and against the 3-month VIX, RSI, stocks
+  above their 50-day average, new lows, up-volume, the two-year yield against its
+  20-day average, the index against its 200-day average, and the bank and
+  semiconductor ETFs against their 20-day averages) and matched against the
+  library in `app/data/analogs.csv`: every close since December 2007, with
+  breadth from a 250-stock sample of today's S&P 500 members and the index
+  proxied by SPY. Analogs are at least ten sessions apart, and only closes whose
+  60 sessions had already ended are used. It is not part of the score. Tested
+  walk-forward on 2017-2026 its average outcome had a correlation of about 0.1
+  with what followed at 20 sessions, 0.1 to 0.2 at 60 and none at one session,
+  so it is shown as a range, not a forecast. The library is a fixed file: it
+  does not grow by itself, so rebuild it now and then to add recent closes.
 - A sign with no data is left out and the reading is scored on the remaining
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves
