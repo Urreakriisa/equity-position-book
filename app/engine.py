@@ -779,7 +779,8 @@ class Engine:
             behind = [late[k] for k in self.SIGN_INPUT.get(x["key"], ()) if k in late]
             if behind and x["score"] is not None:
                 x["through"] = min(behind)
-                x["detail"] = f'{x["detail"]} Provisional: data through {x["through"]}.'.strip()
+                head = x["detail"] and x["detail"].rstrip(".") + ". "
+                x["detail"] = f'{head}Provisional: data through {x["through"]}.'
         b["pending"] = [{"key": k, "name": self.INPUT_NAMES[k], "through": d} for k, d in late.items()]
         return b
 

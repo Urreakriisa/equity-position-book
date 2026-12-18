@@ -1069,7 +1069,7 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     late = eng.barometer_tick()
     by = {x["key"]: x for x in late["signals"] + late["top"]["signals"]}
     assert late["pending"] == [{"key": "VIX", "name": "the VIX", "through": prev}]
-    assert by["vixSpike"]["through"] == prev and by["vixSpike"]["detail"].endswith(f"Provisional: data through {prev}.") and by["lowVol"]["through"] == prev
+    assert by["vixSpike"]["through"] == prev and by["vixSpike"]["detail"] == f"Now 21.0. Provisional: data through {prev}." and by["lowVol"]["through"] == prev
     assert "through" not in by["washout"] and "through" not in by["ust2"] and "Provisional: the VIX has not been published" in late["stance"]["why"]
     assert eng._baro_hist()[-1]["d"] == asof and eng._baro_hist()[-1]["prov"] is True
     feed = client.get("/api/barometer/feed").json()
