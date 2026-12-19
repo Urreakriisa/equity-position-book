@@ -139,8 +139,10 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   scores from 0 to 100: the signs, and the similar-situations outlook, which
   ranks the mean 60-session outcome of the latest close's 25 analogs (matched
   on the market and the economic backdrop, below) against the outlook of every
-  earlier close. Outside selloffs, and until the backdrop series have loaded,
-  the signs stand alone. The feed gives the two parts in `blend`. Tested on
+  earlier close. Outside selloffs the signs stand alone. In a selloff, until
+  the backdrop series have loaded the signs stand in and the reading is
+  provisional. The backdrop comes from FRED, and from Alpha Vantage, which
+  republishes the same series, when FRED cannot be reached. The feed gives the two parts in `blend`. Tested on
   2011-2026 against the signs alone: the correlation with the next 60 sessions
   in selloffs rose from 0.11 to 0.36 and the stance's return from 7.1% to 8.0%
   a year, but its worst drawdown deepened from 16% to 21%, because the outlook

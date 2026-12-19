@@ -365,7 +365,13 @@ class Engine:
         return {"c": await self.context_source(code)}
 
     async def context_source(self, code):
-        return await fred.closes(code, years=3)
+        """FRED, and Alpha Vantage (which republishes the same series) when FRED cannot be reached."""
+        try:
+            return await fred.closes(code, years=3)
+        except AVError:
+            if self.av is None:
+                raise
+            return await self.av.economic(code)
 
     # ---- put/call ratio (SPY, from Alpha Vantage) ----------------------------
     PC_SYMBOL, PC_KEEP = "SPY", 260
@@ -644,8 +650,8 @@ class Engine:
                 out.append(row)
         return out
 
-    HIST_V = 4          # bumped when the stance rules change, which restarts the live history and paper portfolios
-    HIST_RESCORE = 3    # an older history that is re-scored in place, not dropped (see _baro_settle)
+    HIST_V = 5          # bumped when the stance rules change, which restarts the live history and paper portfolios
+    HIST_RESCORE = 4    # an older history that is re-scored in place, not dropped (see _baro_settle)
     SETTLE_AFTER = 3    # sessions after which a reading still waiting for late data is closed as it stands
 
     def _baro_hist(self) -> list[dict]:
@@ -830,6 +836,9 @@ class Engine:
                 head = x["detail"] and x["detail"].rstrip(".") + ". "
                 x["detail"] = f'{head}Provisional: data through {x["through"]}.'
         b["pending"] = [{"key": k, "name": self.INPUT_NAMES[k], "through": d} for k, d in late.items()]
+        if b["side"] == "bottom" and b["bull"] is not None and b["outlook"] is None:
+            # a selloff's reading needs the outlook too: until its measures have loaded the signs stand in, provisionally
+            b["pending"].append({"key": "cx", "name": "the similar-situations outlook", "through": None})
         return b
 
     def barometer_analogs(self) -> dict | None:
@@ -871,7 +880,7 @@ class Engine:
     def _provisional_note(self, b: dict) -> str:
         names = [p["name"] for p in b["pending"]]
         text = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        return f" Provisional: {text} {'has' if len(names) == 1 else 'have'} not been published for this close yet; the reading is final once {'it arrives' if len(names) == 1 else 'they arrive'}."
+        return f" Provisional: {text} {'is' if len(names) == 1 else 'are'} not in for this close yet; the reading is final once {'it arrives' if len(names) == 1 else 'they arrive'}."
 
     def barometer_tick(self) -> dict:
         """Recompute, keep one reading per session, and alert when the zone changes.

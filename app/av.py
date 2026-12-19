@@ -249,6 +249,25 @@ def parse_etf_weights(data: dict) -> dict[str, float]:
     return out
 
 
+ECONOMIC = {"FF": {"function": "FEDERAL_FUNDS_RATE", "interval": "daily"},
+            "T10": {"function": "TREASURY_YIELD", "interval": "daily", "maturity": "10year"},
+            "T3M": {"function": "TREASURY_YIELD", "interval": "daily", "maturity": "3month"},
+            "CPI": {"function": "CPI", "interval": "monthly"}, "UNEMP": {"function": "UNEMPLOYMENT"}}
+
+
+def parse_economic(data: dict, years: int = 3) -> dict[str, float]:
+    """{"data": [{"date", "value"}, ...]} -> the last `years` of values by date; a "." marks no figure."""
+    out = {}
+    for row in data.get("data") or []:
+        d, v = str(row.get("date") or ""), _f(row.get("value"))
+        if len(d) == 10 and v is not None:
+            out[d] = v
+    if len(out) < 20:
+        raise AVError("too little economic data")
+    floor = f"{int(max(out)[:4]) - years}{max(out)[4:]}"
+    return {d: v for d, v in sorted(out.items()) if d >= floor}
+
+
 class AlphaVantage:
     def __init__(self, key: str, entitlement: str = "delayed", rpm: int = 60):
         self.key = key
@@ -336,6 +355,14 @@ class AlphaVantage:
     async def news(self, symbol: str) -> list[dict]:
         return parse_news(await self._call(function="NEWS_SENTIMENT", tickers=symbol,
                                            limit=50, sort="LATEST"), symbol)
+
+    async def economic(self, code: str, years: int = 3) -> dict[str, float]:
+        """One of the backdrop series by date, as a second source when FRED cannot be reached:
+        FF, T10, T3M (daily) or CPI, UNEMP (monthly, dated the first of the month)."""
+        params = ECONOMIC.get(code)
+        if not params:
+            raise AVError("no such economic series")
+        return parse_economic(await self._call(**params), years)
 
     async def tbill(self) -> dict:
         data = await self._call(function="TREASURY_YIELD", interval="daily", maturity="3month")

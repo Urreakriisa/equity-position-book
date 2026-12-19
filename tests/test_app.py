@@ -945,7 +945,8 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert b["score"] is not None and b["coverage"] == 78 and by["vixSpike"]["score"] == 1 and by["washout"]["score"] is not None
     assert by["aaii"]["reading"] == "Not entered" and by["estimates"]["score"] is None and by["leaders"]["score"] is not None
     assert b["asOf"] == days[-1] and b["history"] == [{"d": days[-1], "score": b["bull"], "zone": b["bullZone"], "cov": b["bullCoverage"],
-                                                       "side": b["side"], "stance": b["stance"]["name"], "exp": b["stance"]["exposure"]}]
+                                                       "side": b["side"], "stance": b["stance"]["name"], "exp": b["stance"]["exposure"],
+                                                       **({"prov": True} if b["side"] == "bottom" else {})}]      # a selloff's reading waits for the outlook
     assert b["side"] in ("bottom", "top") and b["bull"] == (b["score"] if b["side"] == "bottom" else 100 - b["top"]["score"])
     assert b["top"]["coverage"] == 80 and len(b["top"]["signals"]) == 12 and [z["from"] for z in b["gaugeZones"]] == [0, 35, 65]
     assert b["stance"]["name"] in [x["name"] for x in b["stances"]] and [x["exposure"] for x in b["stances"]] == [0.0, 0.5, 1.0]
@@ -963,7 +964,8 @@ def test_barometer_through_the_engine(client, monkeypatch):
     f = feed.json()
     assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs", "blend"}
     assert f["blend"] is None and b["outlook"] is None and b["signsScore"] == b["bull"]      # no backdrop loaded: the signs stand alone
-    assert f["pending"] == [] and b["pending"] == [] and "Provisional" not in f["summary"][0]["why"]      # every input reaches the close: a final reading
+    wait = [{"key": "cx", "name": "the similar-situations outlook", "through": None}] if b["side"] == "bottom" else []
+    assert f["pending"] == wait and b["pending"] == wait and ("Provisional" in f["summary"][0]["why"]) == bool(wait)      # every dated input reaches the close
     bt = f["backtest"]
     assert bt and [w["sessions"] for w in bt] == sorted({w["sessions"] for w in bt}) and bt[0]["sessions"] == 30 and bt[0]["asked"] == 30
     for w in bt:
@@ -1049,7 +1051,9 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     asof, prev, later = days[-1], days[-2], "2999-01-04"
     sig = lambda b: {x["key"]: (x["score"], x["reading"]) for x in b["signals"] + b["top"]["signals"]}
     base = eng._barometer_at()
-    assert base["asOf"] == asof and base["pending"] == [] and not any("through" in x for x in base["signals"])
+    # in a selloff the reading also needs the similar-situations outlook: until its backdrop loads, the signs stand in provisionally
+    wait = [{"key": "cx", "name": "the similar-situations outlook", "through": None}] if base["side"] == "bottom" else []
+    assert base["asOf"] == asof and base["pending"] == wait and not any("through" in x for x in base["signals"])
 
     # a later session's data, already in the store, never reaches this close's reading
     vix, br = eng.store.get("fs:VIX")["c"], eng.store.get("baro:breadth")
@@ -1062,7 +1066,7 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
         h = eng.store.get(f"hist:{etf}")
         eng.store.put(f"hist:{etf}", {**h, "rows": h["rows"] + [[later, 1, 1, 1, 1]]})
     got = eng._barometer_at()
-    assert sig(got) == sig(want) and got["bull"] == want["bull"] and got["pending"] == [] and sig(got)["vixSpike"] == sig(base)["vixSpike"]
+    assert sig(got) == sig(want) and got["bull"] == want["bull"] and got["pending"] == wait and sig(got)["vixSpike"] == sig(base)["vixSpike"]
     eng.store.put("baro:breadth", br)
 
     # similar situations: the same cut inputs, matched against the library of past closes
@@ -1087,6 +1091,7 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
         assert "averages the signs" in mixed["regime"] and client.get("/api/barometer/feed").json()["blend"] == {"signs": base["bull"], "outlook": full["score"], "reading": mixed["bull"]}
     else:
         assert mixed["outlook"] is None and mixed["bull"] == base["bull"]
+    assert mixed["pending"] == []
     base = mixed
 
     # the note on what is driving the market: written once per close by the language model, checked before it is kept
@@ -1117,7 +1122,7 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     by = {x["key"]: x for x in late["signals"] + late["top"]["signals"]}
     assert late["pending"] == [{"key": "VIX", "name": "the VIX", "through": prev}]
     assert by["vixSpike"]["through"] == prev and by["vixSpike"]["detail"] == f"Now 21.0. Provisional: data through {prev}." and by["lowVol"]["through"] == prev
-    assert "through" not in by["washout"] and "through" not in by["ust2"] and "Provisional: the VIX has not been published" in late["stance"]["why"]
+    assert "through" not in by["washout"] and "through" not in by["ust2"] and "Provisional: the VIX is not in for this close yet" in late["stance"]["why"]
     assert eng._baro_hist()[-1]["d"] == asof and eng._baro_hist()[-1]["prov"] is True
     feed = client.get("/api/barometer/feed").json()
     assert feed["pending"][0]["through"] == prev and "Provisional" in feed["summary"][0]["why"]
@@ -1156,6 +1161,17 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     # halves round up
     total = lambda a, b: bm._total({"x": {"score": 1}, "y": {"score": 0}}, (("x", "g", "n", a), ("y", "g", "n", b)), {"x": "", "y": ""})[0]
     assert total(1, 199) == 1 and total(93, 107) == 47 and total(91, 109) == 46 and total(1, 1) == 50
+
+
+def test_economic_series_from_alpha_vantage():
+    """The backdrop's second source: the same series by date, the last three years, blanks left out."""
+    from app.av import ECONOMIC, parse_economic
+    rows = [{"date": f"{2020 + m // 12}-{m % 12 + 1:02d}-01", "value": "." if m == 40 else str(100 + m)} for m in range(72)]
+    got = parse_economic({"name": "x", "data": rows[::-1]})
+    assert list(got) == sorted(got) and min(got) == "2022-12-01" and max(got) == "2025-12-01" and "2023-05-01" not in got and got["2025-12-01"] == 171.0
+    with pytest.raises(AVError):
+        parse_economic({"data": rows[:5]})
+    assert set(ECONOMIC) == {"FF", "T10", "T3M", "CPI", "UNEMP"}
 
 
 def test_analogs(tmp_path):
