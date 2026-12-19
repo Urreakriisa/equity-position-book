@@ -189,7 +189,14 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   average of two legs. The *barometer leg* is 100% long at a reading of 65 or
   more, 50% long from 50 to 64 and in cash below 50, and a new band takes
   effect only after three consecutive closes in it. The *trend leg* is 100%
-  long while the S&P 500 is above its 200-day average, else in cash. The stance
+  long while the S&P 500 is above its 200-day average, else in cash. In a
+  selloff, a reading confirmed in the top band (65 or more for three closes)
+  overrides the trend leg: exposure is 100%. Tested from March 2008 to 2026
+  with dividends and interest on cash, that raised the stance's alpha against
+  the S&P 500 from 3.8% to 4.5% a year (Nasdaq-100: 3.8% to 4.3%) and its
+  return from 9.1% to 10.1%, with the same worst drawdown of 19%; through the
+  2008 crash it changed nothing, because the reading was never confirmed. The
+  result is sensitive: nearby settings took the whole of the 2020 fall. The stance
   is named Neutral (0%), Conservative long (up to 50%) or Aggressive long
   (above 50%). These rules came from an 18-year test (2008-2026) of the six
   signs with long histories: shorting lost money in all sixteen variants

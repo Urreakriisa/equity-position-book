@@ -864,6 +864,11 @@ def test_barometer_scoring():
     assert b.trend_up([100.0] * 199 + [101.0]) is True and b.trend_up([100.0] * 199 + [99.0]) is False and b.trend_up([1.0] * 50) is None
     assert [b.stance(70, 100, k, t)["exposure"] for k, t in ((2, True), (2, False), (1, True), (0, True), (0, False), (1, None))] == [1.0, 0.5, 0.75, 0.5, 0.0, 0.5]
     assert b.stance(70, 100, 0, False)["name"] == "Neutral" and "needs 3 closes" in b.stance(70, 100, 0, False)["why"]
+    # in a selloff a confirmed top band overrides the trend leg; a lower band, or no selloff, does not
+    over = b.stance(70, 100, 2, False, selloff=True)
+    assert over["exposure"] == 1.0 and over["name"] == "Aggressive long" and over["override"] is True and "overrides the trend leg" in over["why"]
+    assert [b.stance(70, 100, k, t, selloff=True)["exposure"] for k, t in ((2, True), (1, False), (0, False), (1, True))] == [1.0, 0.25, 0.0, 0.75]
+    assert b.stance(70, 100, 2, False)["exposure"] == 0.5 and b.stance(70, 100, 2, False)["override"] is False
     # the heads-up: where the stance is heading before it changes
     quiet = [30.0] * 12
     o = b.outlook(quiet + [46.0], [0] * 13, 0)
