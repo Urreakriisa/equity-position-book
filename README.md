@@ -135,6 +135,23 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   and is never rewritten after that. The paper portfolios use the final reading.
   The feed lists what is still awaited in `pending` (empty when final).
 - A score that lands on a half rounds up.
+- **Context in the reading:** in a selloff the reading is the average of two
+  scores from 0 to 100: the signs, and the similar-situations outlook, which
+  ranks the mean 60-session outcome of the latest close's 25 analogs (matched
+  on the market and the economic backdrop, below) against the outlook of every
+  earlier close. Outside selloffs, and until the backdrop series have loaded,
+  the signs stand alone. The feed gives the two parts in `blend`. Tested on
+  2011-2026 against the signs alone: the correlation with the next 60 sessions
+  in selloffs rose from 0.11 to 0.36 and the stance's return from 7.1% to 8.0%
+  a year, but its worst drawdown deepened from 16% to 21%, because the outlook
+  is usually favourable after a fall and keeps the stance invested more often.
+- **What is driving the market now:** once per close the language model (the
+  one that reads the AAII survey) searches the news and writes a short note: the
+  events driving the market, and which of the analogs' episodes resemble today
+  in cause and which do not. It is checked for shape, stripped of markup and
+  links, shown with its date and labelled as machine-written. Each episode in
+  the analog list carries a fixed summary of the main news of its time
+  (`EPISODES` in `app/analogs.py`).
 - **Similar situations:** a panel on the Barometer tab and the public page shows
   what the S&P 500 did over the next 5, 20 and 60 sessions after the 25 past
   closes most like the latest one: how many rose, the median, the middle half,

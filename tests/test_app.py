@@ -961,7 +961,8 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs", "blend"}
+    assert f["blend"] is None and b["outlook"] is None and b["signsScore"] == b["bull"]      # no backdrop loaded: the signs stand alone
     assert f["pending"] == [] and b["pending"] == [] and "Provisional" not in f["summary"][0]["why"]      # every input reaches the close: a final reading
     bt = f["backtest"]
     assert bt and [w["sessions"] for w in bt] == sorted({w["sessions"] for w in bt}) and bt[0]["sessions"] == 30 and bt[0]["asked"] == 30
@@ -1026,7 +1027,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert 'data-tab="barometer"' in page and 'id="tab-barometer"' in page
 
 
-def test_barometer_reads_every_input_at_its_own_close(client):
+def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     """No input may run ahead of the close being scored, a reading whose inputs lag is provisional,
     and a reading is settled once: never rewritten with a later session's data."""
     from app import barometer as bm
@@ -1078,6 +1079,36 @@ def test_barometer_reads_every_input_at_its_own_close(client):
     full = eng.barometer_analogs()
     assert full["context"] is True and full["measures"] == 21 and full["now"]["fed"] == 4.0 and full["now"]["fed6"] == 0 and full["now"]["curve"] == 0.3
     assert full["now"]["jobless"] == 4.1 and 3 < full["now"]["inflation"] < 5 and all("episode" in c and "inflation" in c for c in full["cases"])
+    # with the backdrop in, a selloff's reading is the average of the signs and the similar-situations outlook
+    assert "mean60" not in full and 0 <= full["score"] <= 100 and full["episodes"] == [e for e in full["episodes"] if e["news"] and e["closes"] > 0]
+    mixed = eng._barometer_at()
+    if mixed["side"] == "bottom":
+        assert mixed["outlook"] == full["score"] and mixed["signsScore"] == base["bull"] and mixed["bull"] == int((base["bull"] + full["score"]) / 2 + 0.5)
+        assert "averages the signs" in mixed["regime"] and client.get("/api/barometer/feed").json()["blend"] == {"signs": base["bull"], "outlook": full["score"], "reading": mixed["bull"]}
+    else:
+        assert mixed["outlook"] is None and mixed["bull"] == base["bull"]
+    base = mixed
+
+    # the note on what is driving the market: written once per close by the language model, checked before it is kept
+    from app import social as so
+    assert eng.note_due() is False and full["note"] is None                      # no model key configured
+    eng.social = so.Social("", "llm-key")
+    asked = []
+    async def fake_note(key, model, today, episodes):
+        asked.append((key, episodes))
+        return so.parse_note('{"drivers": "The Fed raised rates on December 9 and inflation held at 3.7% in November. <b>AI</b> financing worries hit chip makers https://x.test/a", '
+                             '"alike": [{"episode": "EP", "why": "Rates were rising then too."}, {"episode": "Not on the list", "why": "x"}], "unlike": []}'.replace("EP", episodes[0][0]), [n for n, _ in episodes])
+    monkeypatch.setattr(so, "market_note", fake_note)
+    assert eng.note_due() is True
+    note = asyncio.run(eng.note_pass())
+    assert asked[0][0] == "llm-key" and asked[0][1] == [(e["name"], e["news"]) for e in full["episodes"]] and eng.note_due() is False
+    assert note["d"] == asof and "<b>" not in note["drivers"] and "https://" not in note["drivers"] and [x["episode"] for x in note["alike"]] == [full["episodes"][0]["name"]]
+    assert eng.barometer_analogs()["note"]["drivers"] == note["drivers"] and client.get("/api/barometer/feed").json()["analogs"]["note"]["d"] == asof
+    with pytest.raises(so.SocialError):
+        so.parse_note('{"drivers": "too short"}', [])
+    with pytest.raises(so.SocialError):
+        so.parse_note("no json here", [])
+    eng.social = None
 
     # an input that has not reached the close: the signs that read it and the reading are provisional
     eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < asof}})
@@ -1178,6 +1209,10 @@ def test_analogs(tmp_path):
     assert cx["une"] == 4.5 and cx["job"] == 0.5                      # sess ends 2026-02-04: December's figure is out, January's is not
     assert an.context({"FF": daily(4.0, 4.5), "T10": daily(4.2, 4.6), "T3M": {}, "CPI": cpi, "UNEMP": un}, sess) is None
     assert an.context({"FF": daily(4.0, 4.5), "T10": daily(4.2, 4.6), "T3M": daily(4.1, 4.3), "CPI": cpi, "UNEMP": un}, sess[:100]) is None
+    # the outlook as a score: where a mean outcome ranks among the outlooks recorded for earlier closes
+    assert an.rank(-99.0, "2026-12-01") == 0 and an.rank(99.0, "2026-12-01") == 100 and an.rank(1.0, "2009-06-01") is None
+    assert 0 <= an.stored("2026-12-16") <= 100 and an.stored("2008-01-02") is None and an.stored("1999-01-01") is None
+    assert both["mean60"] == sum(c["f60"] for c in both["cases"]) / 5 and both["episodes"] == []
     early = an.nearest({**{k: 0 for k in an.FEATURES}, "dd": 100}, "d150", small, k=5, gap=10)      # only closes whose 60 sessions had ended by then
     assert max(c["d"] for c in early["cases"]) <= "d089" and an.nearest({k: 0 for k in an.FEATURES}, "d065", small) is None
 

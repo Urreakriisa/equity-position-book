@@ -39,14 +39,52 @@ SKILL = ("Tested on 2017-2026, matching each day only against earlier ones: the 
 SKILL_MARKET = ("Tested on 2017-2026, matching each day only against earlier ones: the analogs' average outcome had a correlation "
                 "of about 0.1 with what followed over 20 sessions and 0.1 to 0.2 over 60, and none for the next session. "
                 "Read it as the range of what has followed, not as a forecast.")
-# What was going on, for the list of analogs: (from, to, label). Well-known market episodes only.
-EPISODES = (("2007-10-09", "2009-06-30", "Global financial crisis"), ("2010-04-23", "2010-09-10", "Euro debt crisis, flash crash"),
-            ("2011-07-22", "2011-12-30", "US downgrade, euro crisis"), ("2012-04-02", "2012-07-31", "Euro crisis (Greece, Spain)"),
-            ("2014-09-19", "2014-10-31", "Growth scare"), ("2015-08-17", "2016-03-11", "China devaluation, oil collapse"),
-            ("2018-01-29", "2018-05-10", "Volatility shock, trade tariffs"), ("2018-09-21", "2019-02-01", "Fed tightening, trade war"),
-            ("2020-02-20", "2020-08-18", "Pandemic crash and rebound"), ("2022-01-04", "2023-01-31", "Inflation and rate rises"),
-            ("2023-03-08", "2023-03-31", "Regional bank failures"), ("2023-08-01", "2023-11-14", "Long-term yields surge"),
-            ("2024-07-17", "2024-08-19", "Yen carry unwind"), ("2025-02-20", "2025-05-12", "Tariff shock"))
+# What was going on, for the list of analogs: (from, to, label, the main news of the time).
+EPISODES = (
+    ("2007-10-09", "2009-06-30", "Global financial crisis",
+     "Subprime mortgage losses spread through the banks: Bear Stearns was rescued in March 2008 and Lehman Brothers failed that September. "
+     "The Fed cut rates to zero and Congress passed a $700 billion bank rescue."),
+    ("2010-04-23", "2010-09-10", "Euro debt crisis, flash crash",
+     "Greece needed a bailout in May 2010 and the May 6 flash crash briefly took about 9% off the Dow. "
+     "Fears of a second recession eased after the Fed signalled more bond buying in late August."),
+    ("2011-07-22", "2011-12-30", "US downgrade, euro crisis",
+     "A debt-ceiling standoff ended with S&P cutting the US credit rating on August 5, 2011, while the euro crisis spread to Italy and Spain."),
+    ("2012-04-02", "2012-07-31", "Euro crisis (Greece, Spain)",
+     "Greek elections raised fears of a euro exit and Spain sought a rescue for its banks. On July 26, 2012 the ECB's Mario Draghi pledged to do whatever it takes."),
+    ("2014-09-19", "2014-10-31", "Growth scare",
+     "Worries about global growth, falling oil, the Ebola outbreak and the end of the Fed's bond buying; Treasury yields plunged on October 15, 2014."),
+    ("2015-08-17", "2016-03-11", "China devaluation, oil collapse",
+     "China devalued the yuan on August 11, 2015 and stocks fell sharply on August 24. The Fed raised rates in December for the first time in nine years, and oil dropped below $30 early in 2016."),
+    ("2016-06-24", "2016-07-08", "Brexit vote",
+     "The UK voted on June 23, 2016 to leave the EU; stocks fell for two sessions and recovered within weeks."),
+    ("2016-11-01", "2016-11-30", "US election",
+     "Donald Trump won the election on November 8, 2016; futures fell overnight, then stocks rallied on hopes of tax cuts and spending."),
+    ("2018-01-29", "2018-05-31", "Volatility shock, trade tariffs",
+     "A jump in wage growth and bond yields set off the February 5, 2018 volatility spike that wiped out short-volatility funds; steel, aluminium and China tariffs followed in March."),
+    ("2018-09-21", "2019-02-01", "Fed tightening, trade war",
+     "The Fed kept raising rates, with Jerome Powell saying on October 3, 2018 that they were a long way from neutral, as the US-China trade war escalated. "
+     "Stocks fell about 20% to December 24; on January 4, 2019 the Fed signalled patience."),
+    ("2019-05-01", "2019-09-05", "Trade war escalation",
+     "New US tariffs on Chinese goods in May and August 2019; the yield curve inverted in August and the Fed began cutting rates."),
+    ("2020-02-20", "2020-08-18", "Pandemic crash and rebound",
+     "COVID-19 shut down economies worldwide. The S&P 500 fell 34% in 23 sessions to March 23, 2020, when the Fed promised unlimited bond buying; Congress passed the $2.2 trillion CARES Act that week."),
+    ("2020-09-03", "2020-11-06", "Technology pullback, election",
+     "A September 2020 selloff in large technology stocks, stalled stimulus talks and the presidential election."),
+    ("2020-11-09", "2021-06-30", "Vaccines and stimulus",
+     "COVID-19 vaccines were rolled out, Congress passed further stimulus and the Fed held rates near zero."),
+    ("2022-01-04", "2023-01-31", "Inflation and rate rises",
+     "Inflation reached 9.1% in June 2022, the highest in 40 years. Russia invaded Ukraine on February 24 and the Fed raised rates from near zero to over 4% within the year, including four moves of 0.75 points."),
+    ("2023-03-08", "2023-03-31", "Regional bank failures",
+     "Silicon Valley Bank failed on March 10, 2023, followed by Signature Bank and the forced sale of Credit Suisse."),
+    ("2023-08-01", "2023-11-14", "Long-term yields surge",
+     "The 10-year Treasury yield rose to 5% as the Fed signalled rates would stay high. Fitch cut the US credit rating on August 1, 2023 and the Israel-Hamas war began on October 7."),
+    ("2024-07-17", "2024-08-19", "Yen carry unwind",
+     "A weak July jobs report and a Bank of Japan rate rise unwound yen-funded trades; the VIX briefly spiked above 60 on August 5, 2024."),
+    ("2025-02-20", "2025-05-12", "Tariff shock",
+     "Sweeping US tariffs announced on April 2, 2025 took the S&P 500 about 19% below its high; most were paused for 90 days on April 9."),
+    ("2026-02-17", "2026-04-10", "Iran war, oil shock",
+     "War with Iran pushed oil above $100 a barrel. US indexes fell more than 5% in March 2026, the S&P 500 about 10% from its January record, and rebounded at the end of March on reports of ceasefire talks."),
+)
 _LIB: dict | None = None
 
 
@@ -61,7 +99,8 @@ def library(path: Path | None = None) -> dict:
         sd = [math.sqrt(sum((v - m) ** 2 for v in c) / len(c)) or 1.0 for c, m in zip(zip(*x), mu)]
         lib = {"d": [r["d"] for r in rows], "z": [[(v - m) / s for v, m, s in zip(r, mu, sd)] for r in x], "x": x,
                "out": {h: [num(r[f"f{h}"]) for r in rows] for h in HORIZONS}, "mu": mu, "sd": sd,
-               "shown": {k: [num(r.get(k)) for r in rows] for k in SHOWN}}
+               "shown": {k: [num(r.get(k)) for r in rows] for k in SHOWN},
+               "a60": [num(r.get("a60")) for r in rows]}      # each close's own outlook, from closes before it only
         if path:
             return lib
         _LIB = lib
@@ -123,7 +162,22 @@ def context(series: dict[str, dict[str, float]], sessions: list[str]) -> dict | 
 
 
 def episode(day: str) -> str | None:
-    return next((name for a, b, name in EPISODES if a <= day <= b), None)
+    return next((name for a, b, name, _ in EPISODES if a <= day <= b), None)
+
+
+def rank(mean60: float, asof: str, lib: dict | None = None) -> int | None:
+    """The outlook as a score from 0 to 100: where a mean 60-session outcome ranks among the outlooks
+    the library records for every close before `asof`. None with too few to rank against."""
+    lib = lib or library()
+    past = [v for d, v in zip(lib["d"], lib["a60"]) if v is not None and d < asof]
+    return round(100 * sum(v <= mean60 for v in past) / len(past)) if len(past) >= 250 else None
+
+
+def stored(day: str, lib: dict | None = None) -> int | None:
+    """The outlook score the library holds for one of its own closes."""
+    lib = lib or library()
+    i = next((n for n, d in enumerate(lib["d"]) if d == day), None)
+    return rank(lib["a60"][i], day, lib) if i is not None and lib["a60"][i] is not None else None
 
 
 def _q(xs: list[float], p: float) -> float:
@@ -167,6 +221,12 @@ def nearest(f: dict, asof: str, lib: dict | None = None, k: int = K, gap: int = 
         now.update({"fed": round(backdrop["ffl"], 2), "fed6": round(backdrop["ff6"], 2), "curve": round(backdrop["crv"], 2),
                     "tenYear6": round(backdrop["t10"], 2), "inflation": round(backdrop["cpi"], 1), "inflation6": round(backdrop["cpi6"], 1),
                     "jobless": round(backdrop["une"], 1), "joblessGap": round(backdrop["job"], 1)})
-    return {"asOf": asof, "n": len(pick), "horizons": hz, "cases": cases, "context": bool(backdrop),
+    count: dict[str, int] = {}
+    for c in cases:
+        if c["episode"]:
+            count[c["episode"]] = count.get(c["episode"], 0) + 1
+    last = [lib["out"][max(HORIZONS)][i] for _, i in pick]
+    return {"asOf": asof, "n": len(pick), "horizons": hz, "cases": cases, "context": bool(backdrop), "mean60": sum(last) / len(last),
+            "episodes": [{"name": name, "news": news, "closes": count[name]} for _, _, name, news in EPISODES if name in count],
             "skill": SKILL if backdrop else SKILL_MARKET, "now": now, "measures": len(names),
             "library": {"from": lib["d"][0], "to": lib["d"][max(0, upto) - 1] if upto > 0 else None, "closes": max(0, upto)}}

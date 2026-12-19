@@ -70,6 +70,7 @@ class Engine:
         self._social_tried = 0.0
         self._pc_tried = 0.0
         self._aaii_tried = 0.0
+        self._note_tried = 0.0
         self._attn_tried = 0.0
         self.quote_interval = max(15, quote_interval)
         self.delayed = delayed
@@ -429,7 +430,7 @@ class Engine:
         await asyncio.sleep(150)
         while True:
             try:
-                for due, run in ((self.attention_due, self.attention_pass), (self.aaii_due, self.aaii_pass)):
+                for due, run in ((self.attention_due, self.attention_pass), (self.aaii_due, self.aaii_pass), (self.note_due, self.note_pass)):
                     try:
                         if due():
                             await run()
@@ -611,22 +612,14 @@ class Engine:
         out what has no history (earnings estimates, hand-entered surveys, and breadth before its
         60-session record), and it never feeds the paper portfolios, which stay live-only."""
         live = self._baro_hist()
-        spx, done = self._spx_closes(), last_session()
+        raw, done = self._baro_raw(), last_session()
         first = live[0]["d"] if live else "9999"
-        days = [d for d in sorted(spx) if d <= done and d < first][-n:]
-        br, pc = self.store.get("baro:breadth") or None, self.pc_series()
-        key = (first, len(days), days[-1] if days else "", (br or {}).get("end"), len(pc))
+        days = [d for d in sorted(raw["spx"]) if d <= done and d < first][-n:]
+        key = (first, len(days), days[-1] if days else "", (raw["br"] or {}).get("end"), len(raw["pc"]), tuple(len(c) for c in raw["ctx"].values()))
         if self._cache.get("trend", (None,))[0] != key:
-            mkt = {code: (self.store.get(f"fs:{code}") or {}).get("c") or {} for code in fred.MARKET}
-            rows = {name: (self.store.get(f"hist:{etf}") or {}).get("rows") or [] for name, etf in LEADERS.items()}
-            upto = lambda s, d: {k: v for k, v in s.items() if k <= d}
             back = []
             for d in days:
-                k = sum(1 for x in (br or {}).get("dates") or [] if x <= d)
-                b = {**br, **{f: br[f][:k] for f in ("above50", "lows", "upvol")}} if br and k else None
-                r = barometer.score(upto(spx, d), upto(mkt["VIX"], d), upto(mkt["UST2"], d), upto(mkt["HY"], d), b,
-                                    {name: [x[4] for x in rs if x[0] <= d] for name, rs in rows.items()}, None, None, d, pc,
-                                    upto(mkt.get("VIX3M") or {}, d))
+                r = self._score(self._baro_inputs(d, raw), None, None, d, past=True)
                 if r["bull"] is not None and r["bullCoverage"] >= 50:
                     back.append({"d": d, "score": r["bull"], "side": r["side"], "cov": r["bullCoverage"], "est": True})
             self._cache["trend"] = (key, back)
@@ -651,8 +644,8 @@ class Engine:
                 out.append(row)
         return out
 
-    HIST_V = 3          # bumped when the stance rules change, which restarts the live history and paper portfolios
-    HIST_RESCORE = 2    # an older history that is re-scored in place, not dropped (see _baro_settle)
+    HIST_V = 4          # bumped when the stance rules change, which restarts the live history and paper portfolios
+    HIST_RESCORE = 3    # an older history that is re-scored in place, not dropped (see _baro_settle)
     SETTLE_AFTER = 3    # sessions after which a reading still waiting for late data is closed as it stands
 
     def _baro_hist(self) -> list[dict]:
@@ -752,17 +745,25 @@ class Engine:
     def _barometer_raw(self) -> dict:
         return self._barometer_at()
 
-    def _baro_inputs(self, day: str | None = None) -> dict:
+    def _baro_raw(self) -> dict:
+        """Everything the reading uses, as stored: read once, then cut per close by _baro_inputs."""
+        return {"spx": self._spx_closes(), "br": self.store.get("baro:breadth") or None, "pc": self.pc_series(),
+                "mkt": {code: (self.store.get(f"fs:{code}") or {}).get("c") or {} for code in fred.MARKET},
+                "ctx": {code: (self.store.get(f"cx:{code}") or {}).get("c") or {} for code in fred.CONTEXT},
+                "rows": {name: (self.store.get(f"hist:{etf}") or {}).get("rows") or [] for name, etf in LEADERS.items()}}
+
+    def _baro_inputs(self, day: str | None = None, raw: dict | None = None) -> dict:
         """Every dated input cut to the close being scored (the latest S&P 500 close, or `day`), so nothing
         published later can leak into it; 'last' is the latest date each one reaches."""
-        spx = self._spx_closes()
+        raw = raw or self._baro_raw()
+        spx = raw["spx"]
         if day:
             spx = {d: v for d, v in spx.items() if d <= day}
         asof = max(spx) if spx else None
         upto = lambda series: {d: v for d, v in (series or {}).items() if asof is None or d <= asof}
-        mkt = {code: upto((self.store.get(f"fs:{code}") or {}).get("c")) for code in fred.MARKET}
+        mkt = {code: upto(c) for code, c in raw["mkt"].items()}
         last = {code: max(c) for code, c in mkt.items() if c}
-        br = self.store.get("baro:breadth") or None
+        br = raw["br"]
         if br and asof and (br.get("end") or "") > asof:           # breadth already counted for a later session
             dates = br.get("dates") or []
             ahead = sum(1 for x in dates if x and x > asof)
@@ -771,27 +772,57 @@ class Engine:
                    **{f: br[f][:len(br[f]) - ahead] for f in ("above50", "lows", "upvol")}} if keep else None)
         if br and br.get("end"):
             last["bd"] = br["end"]
-        rows = {name: [r for r in (self.store.get(f"hist:{etf}") or {}).get("rows") or [] if asof is None or r[0] <= asof]
-                for name, etf in LEADERS.items()}
+        rows = {name: [r for r in rs if asof is None or r[0] <= asof] for name, rs in raw["rows"].items()}
         if all(rows.values()):
             last["ld"] = min(rs[-1][0] for rs in rows.values())
-        pc = upto(self.pc_series())
+        pc = upto(raw["pc"])
         if len(pc) >= barometer.PC_MIN and asof and barometer._days(max(pc), asof) <= barometer.PC_STALE:
             last["pc"] = max(pc)                                    # only while the automatic reading is the one in use
         return {"asof": asof, "spx": spx, "mkt": mkt, "br": br, "pc": pc, "last": last,
-                "ctx": {code: upto((self.store.get(f"cx:{code}") or {}).get("c")) for code in fred.CONTEXT},
+                "ctx": {code: upto(c) for code, c in raw["ctx"].items()},
                 "leaders": {name: [r[4] for r in rs] for name, rs in rows.items()},
                 "late": {k: d for k, d in last.items() if asof and d < asof}}
+
+    def _similar(self, i: dict) -> dict | None:
+        """The analogs of the close in inputs i (see app/analogs.py); None until its measures have loaded."""
+        f = analogs.features(i["spx"], i["mkt"]["VIX"], i["mkt"].get("VIX3M"), i["mkt"]["UST2"], i["br"], i["leaders"])
+        return analogs.nearest(f, i["asof"], backdrop=analogs.context(i["ctx"], sorted(i["spx"]))) if f else None
+
+    def _outlook(self, i: dict, past: bool = False) -> int | None:
+        """The similar-situations outlook from 0 to 100: where the mean 60-session outcome of this close's
+        analogs, matched on the market and the economic backdrop, ranks among the outlooks of all earlier
+        closes. For a past close whose measures are no longer all stored, the library's own figure."""
+        if not i["asof"]:
+            return None
+        res = self._similar(i)
+        if res and res["context"]:
+            return analogs.rank(res["mean60"], i["asof"])
+        return analogs.stored(i["asof"]) if past else None
+
+    def _score(self, i: dict, manual: dict | None, est_up: float | None, today: str, past: bool = False) -> dict:
+        """The reading for the close in inputs i. In a selloff it is the average of two scores: the signs,
+        and the similar-situations outlook (what followed past closes like this one, in a market and an
+        economy like this one). Without an outlook, and outside selloffs, the signs stand alone."""
+        mkt = i["mkt"]
+        b = barometer.score(i["spx"], mkt["VIX"], mkt["UST2"], mkt["HY"], i["br"], i["leaders"], manual, est_up, today, i["pc"], mkt.get("VIX3M"))
+        b["signsScore"], b["outlook"] = b["bull"], None
+        look = self._outlook(i, past) if b["side"] == "bottom" and b["bull"] is not None else None
+        if look is not None:
+            b["outlook"] = look
+            b["bull"] = int((b["signsScore"] + look) / 2 + 0.5)
+            b["bullZone"] = barometer.zone(b["bull"])
+            b["stance"] = barometer.stance(b["bull"], b["bullCoverage"])
+            b["regime"] = f'{b["regime"]} The reading averages the signs (score {b["signsScore"]}) with what followed similar situations (score {look}).'
+        return b
 
     def _barometer_at(self, day: str | None = None) -> dict:
         """One reading from inputs cut to the close being scored. 'pending' lists the inputs that have
         not reached that close yet: while it is not empty the reading is provisional."""
         i = self._baro_inputs(day)
-        mkt, late = i["mkt"], i["late"]
+        late = i["late"]
         ests = [self.store.get(f"est:{s}") for s in self.universe()]
         today = now_ny().date().isoformat() if day is None else day
-        b = barometer.score(i["spx"], mkt["VIX"], mkt["UST2"], mkt["HY"], i["br"], i["leaders"],
-                            self.barometer_manual(), barometer.estimates_up([e for e in ests if e]), today, i["pc"], mkt.get("VIX3M"))
+        b = self._score(i, self.barometer_manual(), barometer.estimates_up([e for e in ests if e]), today, past=day is not None)
         for x in b["signals"] + b["top"]["signals"]:
             behind = [late[k] for k in self.SIGN_INPUT.get(x["key"], ()) if k in late]
             if behind and x["score"] is not None:
@@ -802,19 +833,40 @@ class Engine:
         return b
 
     def barometer_analogs(self) -> dict | None:
-        """What followed the past closes most like the latest one (see app/analogs.py). None until every
-        measure it needs has loaded."""
+        """What followed the past closes most like the latest one (see app/analogs.py), with the note on
+        what is driving the market now. None until every measure it needs has loaded."""
         i = self._baro_inputs()
         key = (i["asof"], tuple(sorted(i["last"].items())), tuple((k, max(c) if c else "") for k, c in sorted(i["ctx"].items())))
         if self._cache.get("analogs", (None,))[0] != key:
-            f = analogs.features(i["spx"], i["mkt"]["VIX"], i["mkt"].get("VIX3M"), i["mkt"]["UST2"], i["br"], i["leaders"])
-            out = analogs.nearest(f, i["asof"], backdrop=analogs.context(i["ctx"], sorted(i["spx"]))) if f else None
+            out = self._similar(i)
             if out:
                 wait = [self.INPUT_NAMES[k] for k in ("VIX", "VIX3M", "UST2", "bd", "ld") if k in i["late"]]
                 out["provisional"] = bool(wait)
                 out["waiting"] = wait
+                out["score"] = analogs.rank(out.pop("mean60"), i["asof"]) if out["context"] else None
             self._cache["analogs"] = (key, out)
-        return self._cache["analogs"][1]
+        out = self._cache["analogs"][1]
+        return {**out, "note": self.store.get("baro:note") or None} if out else None
+
+    # ---- what is driving the market now: a short note written by the language model from a web search ----
+    def note_due(self) -> bool:
+        """Once per close, after it, while the analogs are there to compare with."""
+        if not (self.social and self.social.llm_key) or time.time() - self._note_tried < 6 * 3600:
+            return False
+        a = self.barometer_analogs()
+        return bool(a) and ((self.store.get("baro:note") or {}).get("d") or "") < a["asOf"]
+
+    async def note_pass(self) -> dict:
+        self._note_tried, today = time.time(), now_ny().date().isoformat()
+        a = self.barometer_analogs()
+        try:
+            note = await social.market_note(self.social.llm_key, self.social.model, today, [(e["name"], e["news"]) for e in a["episodes"]])
+        except Exception as e:
+            log.warning("market note: %s", e)
+            raise
+        note = {"d": a["asOf"], "written": today, **note}
+        await asyncio.to_thread(self.store.put, "baro:note", note)
+        return note
 
     def _provisional_note(self, b: dict) -> str:
         names = [p["name"] for p in b["pending"]]
@@ -908,6 +960,8 @@ class Engine:
         return {"asOf": b["asOf"], "build": build.BUILD, "summary": [summary], "signals": rows, "book": book,
                 "pending": b["pending"],          # inputs not yet published for this close; empty when the reading is final
                 "analogs": b["analogs"],          # what followed the most similar past closes; None until its data has loaded
+                # in a selloff the reading is the average of the signs' score and the similar-situations outlook; None when the signs stand alone
+                "blend": {"signs": b["signsScore"], "outlook": b["outlook"], "reading": b["bull"]} if b.get("outlook") is not None else None,
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],

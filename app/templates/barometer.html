@@ -44,9 +44,11 @@ details summary{cursor:pointer;font-weight:600} .key{display:flex;gap:6px 14px;f
   <section class="card" id="analogs" hidden>
     <h2>What followed similar situations</h2>
     <p id="anaLead" style="margin:0 0 12px"></p>
+    <div id="anaNoteBox" hidden style="margin:0 0 14px"><p style="margin:0 0 6px"><b>What is driving the market now.</b> <span id="anaDrivers"></span></p><div id="anaLike"></div><p class="note" id="anaNoteBy" style="margin-top:6px"></p></div>
     <div class="scroll"><table><thead><tr><th>S&amp;P 500, next</th><th class="num">Rose</th><th class="num">Median</th><th class="num">Middle half</th><th class="num">Worst</th><th class="num">Best</th></tr></thead><tbody id="anaRows"></tbody></table></div>
     <details style="margin-top:12px"><summary id="anaSum">The closes</summary>
       <div class="scroll" style="margin-top:8px"><table><thead><tr><th>Close</th><th>What was happening</th><th class="num">Below high</th><th class="num">VIX</th><th class="num">Fed funds</th><th class="num">Inflation</th><th class="num">Next 5</th><th class="num">Next 20</th><th class="num">Next 60</th></tr></thead><tbody id="anaCases"></tbody></table></div>
+      <div id="anaEp" style="margin-top:12px"></div>
     </details>
     <p class="note" id="anaNote" style="margin-top:12px"></p>
   </section>
@@ -154,6 +156,13 @@ async function load(){
     $('anaSum').textContent=`The ${A.n} closes and what followed each`;
     const tc=$('anaCases');tc.replaceChildren();
     for(const c of A.cases){const tr=el('tr');tr.append(Object.assign(el('td',null,day(c.d)),{style:'white-space:nowrap'}),el('td',c.episode?null:'note',c.episode||'—'),el('td','num',sg(c.drawdown)),el('td','num',c.vix),Object.assign(el('td','num',c.fed==null?'—':`${c.fed}% (${c.fed6>0?'+':c.fed6<0?'−':''}${Math.abs(c.fed6)})`),{style:'white-space:nowrap'}),el('td','num',`${c.inflation.toFixed(1)}%`),el('td',tone(c.f5),sg(c.f5)),el('td',tone(c.f20),sg(c.f20)),el('td',tone(c.f60),sg(c.f60)));tc.append(tr)}
+    const ep=$('anaEp');ep.replaceChildren();
+    for(const e of A.episodes||[]){const p=el('p','note');p.style.margin='0 0 6px';p.append(el('b',null,`${e.name} (${e.closes} of the ${A.n}). `),document.createTextNode(e.news));ep.append(p)}
+    const N=A.note;$('anaNoteBox').hidden=!N;
+    if(N){$('anaDrivers').textContent=N.drivers;const L=$('anaLike');L.replaceChildren();
+      for(const [k,t] of [['alike','Similar in cause'],['unlike','Different in cause']])for(const x of N[k]||[]){const p=el('p');p.style.margin='0 0 4px';p.append(el('b',null,`${t}: ${x.episode}. `),document.createTextNode(x.why));L.append(p)}
+      $('anaNoteBy').textContent=`Written by a language model from a web search on ${day(N.written)}, for the ${day(N.d)} close. It can be wrong: check it against the news.`}
+    if(A.score!=null&&f.blend)$('anaLead').textContent+=` These closes score ${A.score} out of 100 against every earlier outlook; the reading of ${f.blend.reading} is the average of that and the signs' ${f.blend.signs}.`;
     $('anaNote').textContent=A.skill+' The same starting point has led to very different outcomes, so the worst and best cases matter as much as the median.';
     $('analogs').hidden=false;
   }

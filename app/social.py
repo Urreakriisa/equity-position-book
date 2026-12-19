@@ -457,6 +457,53 @@ async def aaii_lookup(llm_key: str, model: str, today: str) -> dict:
     return parse_aaii(text, today)
 
 
+NOTE_ASK = ("Search the last few days of financial news and say what is driving the US stock market now. Reply with only a JSON object, no other text: "
+            '{"drivers": "three or four plain sentences naming the specific events with their dates and figures: central bank decisions, '
+            'economic data, government policy, geopolitics, company news", '
+            '"alike": [{"episode": "a label from the list", "why": "one sentence"}], "unlike": [{"episode": "a label from the list", "why": "one sentence"}]}. '
+            "For alike, pick up to two of the past episodes below whose causes most resemble today's. For unlike, pick up to two whose causes were "
+            "different in kind, so that a resemblance in the market's numbers could mislead. Use only labels from this list, exactly as written. "
+            "State facts, give no advice and no forecast.")
+
+
+def parse_note(text: str, labels: list[str]) -> dict:
+    """The note from the model's reply, checked: plain text of sensible length, and only episodes from the list."""
+    a, z = (text or "").find("{"), (text or "").rfind("}")
+    try:
+        j = json.loads(text[a:z + 1]) if 0 <= a < z else None
+    except ValueError:
+        j = None
+    if not isinstance(j, dict) or not isinstance(j.get("drivers"), str):
+        raise SocialError("the market note lookup returned no result")
+    tidy = lambda v, n: " ".join(re.sub(r"<[^>]*>|https?://\S+", " ", str(v)).split())[:n]
+    drivers = tidy(j["drivers"], 1200)
+    if len(drivers) < 40:
+        raise SocialError("the market note is too short to use")
+    def picks(key):
+        out = []
+        for x in j.get(key) or []:
+            if isinstance(x, dict) and x.get("episode") in labels and x["episode"] not in [o["episode"] for o in out]:
+                out.append({"episode": x["episode"], "why": tidy(x.get("why") or "", 300)})
+        return out[:2]
+    alike = picks("alike")
+    return {"drivers": drivers, "alike": alike, "unlike": [x for x in picks("unlike") if x["episode"] not in [o["episode"] for o in alike]]}
+
+
+async def market_note(llm_key: str, model: str, today: str, episodes: list[tuple[str, str]]) -> dict:
+    """What is driving the market now, and which past episodes it resembles in cause: written by the
+    language model from a web search. episodes: (label, the news of the time)."""
+    listing = "\n".join(f"- {name}: {news}" for name, news in episodes)
+    async with httpx.AsyncClient(timeout=180) as client:
+        r = await client.post(MESSAGES, headers={"x-api-key": llm_key, "anthropic-version": "2023-06-01"},
+                              json={"model": model or MODEL, "max_tokens": 2000,
+                                    "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": 4}],
+                                    "messages": [{"role": "user", "content": f"Today is {today}. {NOTE_ASK}\n\nPast episodes:\n{listing}"}]})
+    if r.status_code != 200:
+        raise SocialError(f"market note lookup failed: HTTP {r.status_code} {_reason(r)}")
+    text = "".join(b.get("text", "") for b in r.json().get("content") or [] if b.get("type") == "text")
+    return parse_note(text, [name for name, _ in episodes])
+
+
 def _reason(r: httpx.Response) -> str:
     try:
         j = r.json()

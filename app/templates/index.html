@@ -371,8 +371,9 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
     <section class="panel" id="baroAnP" hidden>
       <div class="ph"><h2>What followed similar situations</h2><span class="mut" style="font-size:12px">The range of outcomes after the most similar past closes; not a forecast</span></div>
       <div class="status" id="baroAnS"></div>
+      <div class="pb" id="baroAnNote" hidden style="border-bottom:1px solid var(--line)"></div>
       <div class="scroll"><table id="baroAn"></table></div>
-      <details style="padding:10px 16px 0"><summary id="baroAnSum" style="cursor:pointer;font-weight:600;font-size:13px">The closes</summary><div class="scroll" style="margin:8px -16px 0"><table id="baroAnC"></table></div></details>
+      <details style="padding:10px 16px 0"><summary id="baroAnSum" style="cursor:pointer;font-weight:600;font-size:13px">The closes</summary><div class="scroll" style="margin:8px -16px 0"><table id="baroAnC"></table></div><div id="baroAnEp" style="padding:10px 0 0"></div></details>
       <p class="note" id="baroAnN" style="margin:0;padding:10px 16px 14px"></p>
     </section>
     <section class="panel">
@@ -890,6 +891,10 @@ function baroAnalogs(A){
   $('baroAn').innerHTML='<thead><tr><th style="text-align:left">S&amp;P 500, next</th><th>Rose</th><th>Median</th><th>Middle half</th><th>Worst</th><th>Best</th></tr></thead><tbody>'+A.horizons.map(h=>`<tr><td style="text-align:left">${h.sessions} sessions</td><td class="num">${h.up}%</td>${td(h.median)}<td class="num">${sg(h.low)} to ${sg(h.high)}</td>${td(h.worst)}${td(h.best)}</tr>`).join('')+'</tbody>';
   $('baroAnSum').textContent=`The ${A.n} closes and what followed each`;
   $('baroAnC').innerHTML='<thead><tr><th style="text-align:left">Close</th><th style="text-align:left">What was happening</th><th>Below high</th><th>VIX</th><th>Fed funds</th><th>Inflation</th><th>Next 5</th><th>Next 20</th><th>Next 60</th></tr></thead><tbody>'+A.cases.map(c=>`<tr><td class="num" style="text-align:left">${esc(c.d)}</td><td style="text-align:left" class="${c.episode?'':'mut'}">${esc(c.episode||'—')}</td><td class="num">${sg(c.drawdown)}</td><td class="num">${c.vix}</td><td class="num">${c.fed==null?'—':`${c.fed}% (${c.fed6>0?'+':c.fed6<0?'−':''}${Math.abs(c.fed6)})`}</td><td class="num">${c.inflation.toFixed(1)}%</td>${td(c.f5)}${td(c.f20)}${td(c.f60)}</tr>`).join('')+'</tbody>';
+  $('baroAnEp').innerHTML=(A.episodes||[]).map(e=>`<p class="note" style="margin:0 0 6px"><b>${esc(e.name)} (${e.closes} of the ${A.n}).</b> ${esc(e.news)}</p>`).join('');
+  const N=A.note;$('baroAnNote').hidden=!N;
+  if(N)$('baroAnNote').innerHTML=`<p class="baroP" style="max-width:90ch"><b>What is driving the market now.</b> ${esc(N.drivers)}</p>`+[['alike','Similar in cause'],['unlike','Different in cause']].map(([k,t])=>(N[k]||[]).map(x=>`<p class="baroP" style="max-width:90ch;margin-top:4px"><b>${t}: ${esc(x.episode)}.</b> ${esc(x.why)}</p>`).join('')).join('')+`<p class="note" style="margin:6px 0 0">Written by a language model from a web search on ${esc(N.written)}, for the ${esc(N.d)} close. It can be wrong: check it against the news.</p>`;
+  if(A.score!=null&&S.baro&&S.baro.outlook!=null)$('baroAnS').textContent+=` These closes score ${A.score} out of 100 against every earlier outlook; the reading of ${S.baro.bull} is the average of that and the signs' ${S.baro.signsScore}.`;
   $('baroAnN').textContent=A.skill+' The same starting point has led to very different outcomes, so the worst and best cases matter as much as the median.';
 }
 function baroTable(B,part,groups){
