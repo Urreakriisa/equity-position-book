@@ -163,8 +163,9 @@ class Engine:
                 await asyncio.to_thread(self.barometer_tick)
                 await self._fresh("ecal", "", 12 * 3600, self._load_calendar)
                 for s in dict.fromkeys(held + watch):
-                    await self._fresh("earn", s, 24 * 3600, self._load_earnings)
-                    await self._fresh("est", s, 24 * 3600, self._load_estimates)
+                    # an empty result (the feed answered with nothing) is retried after an hour, not a day
+                    await self._fresh("earn", s, 3600 if not (self.store.get(f"earn:{s}") or {}).get("q") else 24 * 3600, self._load_earnings)
+                    await self._fresh("est", s, 3600 if not (self.store.get(f"est:{s}") or {}).get("fy1") else 24 * 3600, self._load_estimates)
                 await asyncio.to_thread(self.check_earnings)
             except asyncio.CancelledError:
                 raise
@@ -345,7 +346,10 @@ class Engine:
         return await self.av.tbill()
 
     async def _load_earnings(self, sym):
-        return {"q": await self.av.earnings(sym)}
+        q = await self.av.earnings(sym)
+        if not q:
+            raise AVError("no earnings history returned")       # keep the old copy and retry later
+        return {"q": q}
 
     async def _load_estimates(self, sym):
         return await self.av.estimates(sym, now_ny().date().isoformat())
