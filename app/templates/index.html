@@ -620,7 +620,8 @@ function rOverview(M){
     const W=box.clientWidth||600,H=box.clientHeight||300;
     box.innerHTML=treemap(pr.map(r=>({v:r.mv,r})),W,H).map(({r,x,y,w,h})=>{
       const p=r.dayPct||0,k=Math.round(12+Math.min(1,Math.abs(p)/.03)*36),col=p>0?'--up':p<0?'--dn':'--muted',small=w<66||h<42;
-      return `<button type="button" data-t="${esc(r.t)}" aria-label="${esc(r.t)}, ${pct(r.dayPct)} today, ${(r.w*100).toFixed(1)}% of the book" title="${esc(r.q.name||r.t)}: ${pct(r.dayPct)} today, ${(r.w*100).toFixed(1)}% of the book" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;background:color-mix(in srgb,var(${col}) ${k}%,var(--surface));font-size:${small?11:14}px;${small?'padding:3px 5px':''}"><b>${esc(r.t)}</b><span>${pct(r.dayPct)}</span>${small||h<66?'':`<small>${(r.w*100).toFixed(1)}% of book · ${susd(r.day)}</small>`}</button>`;}).join('');
+      const st=r.q.stale,lbl=st?'no trade today':pct(r.dayPct)+' today';
+      return `<button type="button" data-t="${esc(r.t)}" aria-label="${esc(r.t)}, ${lbl}, ${(r.w*100).toFixed(1)}% of the book" title="${esc(r.q.name||r.t)}: ${st?`no trade recorded since ${fdate(st)}`:lbl}, ${(r.w*100).toFixed(1)}% of the book" style="left:${x.toFixed(1)}px;top:${y.toFixed(1)}px;width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;background:color-mix(in srgb,var(${col}) ${k}%,var(--surface));font-size:${small?11:14}px;${small?'padding:3px 5px':''}"><b>${esc(r.t)}</b><span>${st?'—':pct(r.dayPct)}</span>${small||h<66?'':`<small>${st?`last ${fdate(st)}`:`${(r.w*100).toFixed(1)}% of book · ${susd(r.day)}`}</small>`}</button>`;}).join('');
   }else if(S.got.lots)box.innerHTML='<div class="empty">No priced holdings yet.</div>';
   const names=[...rows.map(r=>({t:r.t,q:r.q,held:true})),...watchRows().map(r=>({t:r.t,q:r.q}))].filter(x=>x.q?.earn?.next).sort((a,b)=>a.q.earn.next.date.localeCompare(b.q.earn.next.date));
   if(S.got.lots){
@@ -663,7 +664,7 @@ function rPositions(M){
     for(const r of sorted){const q=r.q||{},hit=fired.get(r.t);
       h+=`<tr class="pos" data-t="${esc(r.t)}" tabindex="0"><td><div class="tk">${esc(r.t)}</div><div class="nm">${esc(q.name||'Awaiting market data')}</div></td>
       <td class="num">${nf(q.last)}${q.xh?`<div class="nm" style="max-width:none" title="Regular close ${nf(q.regClose)}">${q.xh.session==='pre'?'pre-mkt':'after hrs'} ${pct(q.xh.chgPct/100)}</div>`:''}</td>
-      <td><span class="chip ${cls(r.dayPct)}"${hit?` title="Crossed your ${nf(hit.threshold,1)}% alert"`:''}>${hit?'<span aria-hidden="true">&#9679; </span><span class="sr">Alert: </span>':''}${pct(r.dayPct)}</span><div class="xs num ${cls(r.day)}">${susd(r.day)}</div></td>
+      <td>${r.q.stale?`<span class="chip mut" title="No trade recorded since ${fdate(r.q.stale)}; the last price is that day's close">no trade</span><div class="xs mut">since ${fdate(r.q.stale)}</div>`:`<span class="chip ${cls(r.dayPct)}"${hit?` title="Crossed your ${nf(hit.threshold,1)}% alert"`:''}>${hit?'<span aria-hidden="true">&#9679; </span><span class="sr">Alert: </span>':''}${pct(r.dayPct)}</span><div class="xs num ${cls(r.day)}">${susd(r.day)}</div>`}</td>
       <td class="num x ${cls(r.day)}">${susd(r.day)}</td><td class="num ${cls(r.pl)}">${susd(r.pl)}<div class="xs">${pct(r.mv!=null?r.pl/r.cost:null)}</div></td><td class="num x ${cls(r.pl)}">${pct(r.mv!=null?r.pl/r.cost:null)}</td>
       <td class="num x">${nf(r.qty,0)}</td><td class="num x">${nf(r.avg)}</td><td class="num x">${nf(q.target?.avg)}</td>
       <td class="num x">${usd(r.mv)}</td><td class="num x">${r.w!=null?(r.w*100).toFixed(1)+'%':'—'}</td><td class="num x">${nf(q.beta5y)}</td><td class="num x ${cls(r.up)}">${pct(r.up,1)}</td><td class="num x">${earnCell(q)}</td></tr>`;}

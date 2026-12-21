@@ -1245,6 +1245,11 @@ class Engine:
         return {"last": px, "asOf": ts, "close": sp["close"], "chgPct": round((px / sp["close"] - 1) * 100, 2),
                 "session": "pre" if ts[11:16] < "09:30" else "after"}
 
+    def market_day(self) -> str | None:
+        """The trading day the feed is on, taken from the S&P 500 ETF's quote: a thinly
+        traded stock whose quote is still dated earlier has not traded since then."""
+        return (self.store.get("quote:SPY") or {}).get("day") or None
+
     def _quote_view(self, sym: str) -> dict | None:
         """Latest price for a symbol: the live quote, else the last close."""
         q, h = self.store.get(f"quote:{sym}"), self.store.get(f"hist:{sym}")
@@ -1253,6 +1258,10 @@ class Engine:
             at = dt.datetime.fromtimestamp(q["at"], NY)
             if self.delayed and market_open(at):
                 at -= dt.timedelta(minutes=15)
+            md = self.market_day()
+            if md and q["day"] < md:
+                # No trade recorded since an earlier session: that day's move is not today's.
+                return {"last": q["last"], "prevClose": q["last"], "asOf": f'{q["day"]} 16:00 ET', "stale": q["day"]}
             closed = q["day"] < at.date().isoformat() or at.time() >= dt.time(16, 0)
             stamp = f'{q["day"]} 16:00 ET' if closed else f'{q["day"]} {at:%H:%M} ET'
             return {"last": q["last"], "prevClose": q["prevClose"], "asOf": stamp}
@@ -1262,7 +1271,7 @@ class Engine:
 
     def _live(self, sym: str) -> dict | None:
         q = self.store.get(f"quote:{sym}")
-        if not q:
+        if not q or ((md := self.market_day()) and q["day"] < md):
             return None
         return {"last": q["last"], "prevClose": q["prevClose"], "day": q["day"],
                 "o": q.get("o"), "h": q.get("h"), "l": q.get("l"), "at": int(q["at"] * 1000)}

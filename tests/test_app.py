@@ -1437,3 +1437,20 @@ def test_adjusted_trailing_pe_uses_adjusted_quarters():
     assert pe["eps"] == 11.81 and pe["pe"] == round(300 / 11.81, 2) and pe["reported"] == round(300 / 19.37, 2)
     assert normalize.trailing_pe([{"eps": 1.0}] * 4, 50.0) is None          # nothing adjusted: the feed's P/E stands
     assert normalize.trailing_pe(hist[:3], 300.0) is None                   # fewer than four quarters
+
+
+def test_quote_dated_before_the_market_day_shows_no_day_move(client):
+    """A thinly traded stock whose quote is still dated an earlier session must not
+    show that session's move as today's (NWBO showed Friday's +6.6% on Monday)."""
+    client.post("/login", data={"password": "edit-pass"})
+    held = sorted({l["ticker"] for l in client.get("/api/state").json()["lots"]})
+    load(client.engine, held + client.engine.etfs())
+    eng = client.engine
+    q = dict(eng.store.get("quote:CEG"))
+    eng.store.put("quote:CEG", {**q, "day": "2026-10-03", "prevClose": q["last"] / 1.066})
+    st = client.get("/api/state").json()
+    ceg = st["quotes"]["CEG"]
+    assert ceg["stale"] == "2026-10-03" and ceg["prevClose"] == ceg["last"] and ceg["asOf"].startswith("2026-10-03")
+    assert "CEG" not in st["live"] and "NVDA" in st["live"]
+    nvda = st["quotes"]["NVDA"]
+    assert "stale" not in nvda and nvda["prevClose"] != nvda["last"]
