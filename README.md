@@ -41,6 +41,11 @@ A private portfolio dashboard in six tabs:
 
 4. In **Settings → Networking**, click **Generate Domain**. That address is the app.
 5. Keep the service at **one replica**: the price refresh runs inside the app.
+6. Run the app as **one service only**. A second service has its own database and its own
+   background fetching, so the two addresses drift apart. If a second address must keep
+   working, set `MIRROR_OF` on that extra service to the main address
+   (for example `https://name.up.railway.app`): it then loads no data and sends every
+   request on to the main one.
 
 The first start loads the positions in `SEED_LOTS` (if set) and then fetches quotes,
 about three years of daily history, analyst targets and news. Allow two or three
