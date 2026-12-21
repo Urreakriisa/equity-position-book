@@ -1405,3 +1405,25 @@ def test_aaii_survey_is_read_automatically(client, monkeypatch):
     b = client.get("/api/barometer").json()
     row = next(x for x in b["signals"] if x["key"] == "aaii")
     assert row["score"] == 1 and row["reading"] == "52.0% bears" and "read automatically" in row["detail"] and eng.feed_status()["aaii"] == "ok"
+
+
+def test_eps_normalisation_takes_out_revaluation_gains():
+    """Alphabet, 2026 Q2: a ~$98bn revaluation gain lifted GAAP net income to $112bn
+    against ~$41bn of operating income.  The adjusted EPS drops back toward the
+    operating run-rate; a quarter with ordinary non-operating income is left alone,
+    and a pass-through structure (net income a small share of pre-tax) is skipped."""
+    from app import normalize
+    usual = [{"fiscal": f"2024-{m:02d}-30", "oi": 30e9, "pbt": 33e9, "tax": 5e9, "ni": 28e9} for m in (12, 9, 6, 3)]
+    income = [{"fiscal": "2026-06-30", "oi": 40.77e9, "pbt": 138.75e9, "tax": 26.56e9, "ni": 112.19e9},
+              {"fiscal": "2026-03-31", "oi": 39.7e9, "pbt": 42.7e9, "tax": 7.5e9, "ni": 35.2e9}] + usual
+    hist = [{"fiscal": "2026-06-30", "eps": 9.20, "est": 2.90, "surp": 217.2},
+            {"fiscal": "2026-03-31", "eps": 2.90, "est": 2.80, "surp": 3.6}]
+    out = normalize.adjusted(hist, income)
+    q2, q1 = out
+    assert 2.5 < q2["epsAdj"] < 3.5 and q2["excl"] > 5 and -20 < q2["surpAdj"] < 20
+    assert "epsAdj" not in q1
+    # pass-through: most pre-tax income belongs to non-controlling interests
+    ibkr = [{"fiscal": "2026-06-30", "oi": 2.55e9, "pbt": 1.46e9, "tax": 0.1e9, "ni": 0.31e9}] + usual
+    assert "epsAdj" not in normalize.adjusted([{"fiscal": "2026-06-30", "eps": 0.6, "est": 0.55, "surp": 9}], ibkr)[0]
+    # a quarter missing from the income statement passes through unchanged
+    assert normalize.adjusted([{"fiscal": "2030-01-01", "eps": 1, "est": 1, "surp": 0}], income)[0] == {"fiscal": "2030-01-01", "eps": 1, "est": 1, "surp": 0}

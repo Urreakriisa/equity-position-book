@@ -8,7 +8,7 @@ import logging
 import time
 from zoneinfo import ZoneInfo
 
-from . import afterhours, analogs, analytics, barometer, build, econ, fred, ideas, social
+from . import afterhours, analogs, analytics, barometer, build, econ, fred, ideas, normalize, social
 from .av import AVError
 from .store import Store
 
@@ -27,7 +27,7 @@ MEMBER_ETFS = ("SPY", "QQQ", "DIA")   # index members, with weights, for the ext
 WEEK = 7 * 24 * 3600
 FEEDS = {"quote": "Prices", "hist": "Price history", "ov": "Fundamentals and targets", "news": "News",
          "rates": "Treasury yield", "earn": "Earnings history", "ecal": "Earnings calendar",
-         "est": "Earnings estimates", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
+         "est": "Earnings estimates", "inc": "Income statements", "etf": "Index members", "intra": "Hourly prices", "idx": "Index levels (FRED)", "xh": "Extended-hours bars", "xh1": "Extended-hours bars (1-minute)",
          "fs": "Volatility, yields and credit (FRED)", "bd": "Market breadth", "soc": "Social sentiment (X)", "pc": "Put/call ratio", "aaii": "AAII survey", "attn": "Fear and greed attention (X)",
          "cx": "Economic backdrop (FRED)"}
 LEADERS = {"Banks": "KBE", "Semiconductors": "SOXX"}     # barometer: is leadership turning up
@@ -166,6 +166,7 @@ class Engine:
                     # an empty result (the feed answered with nothing) is retried after an hour, not a day
                     await self._fresh("earn", s, 3600 if not (self.store.get(f"earn:{s}") or {}).get("q") else 24 * 3600, self._load_earnings)
                     await self._fresh("est", s, 3600 if not (self.store.get(f"est:{s}") or {}).get("fy1") else 24 * 3600, self._load_estimates)
+                    await self._fresh("inc", s, 3600 if not (self.store.get(f"inc:{s}") or {}).get("q") else 7 * 86400, self._load_income, quiet=True)
                 await asyncio.to_thread(self.check_earnings)
             except asyncio.CancelledError:
                 raise
@@ -349,6 +350,12 @@ class Engine:
         q = await self.av.earnings(sym)
         if not q:
             raise AVError("no earnings history returned")       # keep the old copy and retry later
+        return {"q": q}
+
+    async def _load_income(self, sym):
+        q = await self.av.income_statement(sym)
+        if not q:
+            raise AVError("no income statement returned")
         return {"q": q}
 
     async def _load_estimates(self, sym):
@@ -1158,7 +1165,9 @@ class Engine:
         return {"sector": (ov.get("sector") or "").title() or None,
                 "industry": (ov.get("industry") or "").title() or None,
                 "val": ov.get("val"), "pe": ov.get("pe"), "fpe": ov.get("fpe"), "mktcap": ov.get("mktcap"),
-                "earn": {"next": self.next_earnings(sym), "hist": (self.store.get(f"earn:{sym}") or {}).get("q") or []},
+                "earn": {"next": self.next_earnings(sym),
+                         "hist": normalize.adjusted((self.store.get(f"earn:{sym}") or {}).get("q") or [],
+                                                    (self.store.get(f"inc:{sym}") or {}).get("q") or [])},
                 "est": {k: v for k, v in (self.store.get(f"est:{sym}") or {}).items() if k in ("fy1", "fy2", "q1")}}
 
     async def _ensure_history(self, sym: str):

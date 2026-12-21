@@ -107,6 +107,11 @@ class FakeAV:
                  "eps": round(1.0 + i / 10, 2), "est": 1.0, "surp": round(((k + i) % 7 - 2) * 2.5, 2), "time": "post-market"}
                 for i in range(4)]
 
+    async def income_statement(self, sym):
+        self.calls.append(("inc", sym))
+        return [{"fiscal": f"2026-0{9 - 3 * i}-30" if i < 3 else f"202{5 - (i - 3) // 4}-{12 - 3 * ((i - 3) % 4):02d}-31",
+                 "oi": 1e9, "pbt": 1.1e9, "tax": 0.2e9, "ni": 0.9e9} for i in range(12)]
+
     async def earnings_calendar(self, symbol=None):
         self.calls.append(("ecal", symbol))
         base = dt.datetime.now(ZoneInfo("America/New_York")).date()   # the app counts days in New York time

@@ -176,6 +176,17 @@ def parse_news(data: dict, symbol: str, limit: int = 6) -> list[dict]:
     return items[:limit]
 
 
+def parse_income(data: dict, limit: int = 16) -> list[dict]:
+    """INCOME_STATEMENT -> quarterly operating income, pre-tax income, tax and net
+    income (newest first), for the EPS normalisation."""
+    out = []
+    for q in (data.get("quarterlyReports") or [])[:limit]:
+        if q.get("fiscalDateEnding"):
+            out.append({"fiscal": q["fiscalDateEnding"], "oi": _f(q.get("operatingIncome")), "pbt": _f(q.get("incomeBeforeTax")),
+                        "tax": _f(q.get("incomeTaxExpense")), "ni": _f(q.get("netIncome"))})
+    return out
+
+
 def parse_earnings(data: dict, limit: int = 8) -> list[dict]:
     """EARNINGS -> the latest quarters, newest first, with the surprise against
     the estimate (percent)."""
@@ -374,6 +385,9 @@ class AlphaVantage:
 
     async def earnings(self, symbol: str) -> list[dict]:
         return parse_earnings(await self._call(function="EARNINGS", symbol=symbol))
+
+    async def income_statement(self, symbol: str) -> list[dict]:
+        return parse_income(await self._call(function="INCOME_STATEMENT", symbol=symbol))
 
     async def earnings_calendar(self, symbol: str | None = None) -> dict[str, dict]:
         params = {"function": "EARNINGS_CALENDAR", "horizon": "3month"}

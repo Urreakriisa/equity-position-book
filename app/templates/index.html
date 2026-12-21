@@ -70,7 +70,7 @@ tfoot td{font-weight:600;border-bottom:0;border-top:2px solid var(--line)}
 .chip{display:inline-block;font-family:var(--mono);font-size:12px;padding:1px 6px;border-radius:4px}
 .chip.up{background:var(--up-bg)} .chip.dn{background:var(--dn-bg)}
 /* the earnings table has eight columns: tighter cells and wrapping headers so it fits without scrolling */
-#earnT th,#earnT td{padding:7px 8px;font-size:12px} #earnT th{white-space:normal;line-height:1.25;vertical-align:bottom} #earnT .chip{font-size:11px;padding:1px 4px} #earnT .nm{font-size:11px}
+#earnT th,#earnT td{padding:7px 8px;font-size:12px} #earnT th{white-space:normal;line-height:1.25;vertical-align:bottom} #earnT .chip{font-size:11px;padding:1px 4px} #earnT .chip sup{font-size:8px;margin-left:1px} #earnT .nm{font-size:11px}
 .two{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:18px}
 @media (max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
 .pills{display:flex;flex-wrap:wrap;gap:6px}
@@ -331,6 +331,7 @@ th[aria-sort="ascending"]::after{content:" \25B2";font-size:9px} th[aria-sort="d
     <section class="panel">
       <div class="ph"><h2>Earnings</h2><span class="mut" style="font-size:12px">Next report, the last four results against estimates, and where the full-year estimate has moved</span></div>
       <div class="scroll"><table id="earnT"><tbody><tr><td class="empty">Earnings load with the market data.</td></tr></tbody></table></div>
+      <p class="mut" style="font-size:11.5px;margin:8px 12px 0">† EPS shown without unusual non-operating gains or losses, such as the revaluation of investment stakes, which analysts' estimates do not include. Hover a result for the reported figure.</p>
     </section>
     <section class="panel">
       <div class="ph"><h2>Valuation and fundamentals</h2><span class="mut" style="font-size:12px">Holdings, then watchlist. Growth is the latest quarter against a year earlier</span></div>
@@ -788,7 +789,10 @@ function rResearch(M){
     $('earnT').innerHTML='<thead><tr><th>Stock</th><th>Next report</th><th class="x">EPS est.</th><th style="text-align:left">Last four vs estimate</th><th class="x">Full-year EPS est.</th><th class="x">30-day chg</th><th class="x">90-day chg</th><th class="x">Analysts up / down</th></tr></thead><tbody>'+
       byNext.map(x=>{const e=x.q.earn||{},nx=e.next,fy=x.q.est?.fy1,n=nx?daysTo(nx.date):null;
         return `<tr class="pos" data-t="${esc(x.t)}" tabindex="0">${who(x)}<td class="num">${nx?`${fdate(nx.date)}<div class="nm" style="max-width:none">${when(n)}${sess(nx.time)?', '+sess(nx.time):''}</div>`:'<span class="mut">Not scheduled</span>'}</td><td class="num x">${nf(nx?.est)}</td>
-        <td style="text-align:left"><div class="chips" style="flex-wrap:nowrap;gap:3px">${(e.hist||[]).slice(0,4).map(h=>`<span class="chip ${h.surp>0?'up':h.surp<0?'dn':''}" title="Quarter ending ${esc(h.fiscal)}: reported ${nf(h.eps)} against ${nf(h.est)} expected, on ${esc(h.date)}">${h.surp!=null?pct(h.surp/100,1):nf(h.eps)}</span>`).join('')||'<span class="mut">—</span>'}</div></td>
+        <td style="text-align:left"><div class="chips" style="flex-wrap:nowrap;gap:3px">${(e.hist||[]).slice(0,4).map(h=>{const adj=h.epsAdj!=null,sp=adj?h.surpAdj:h.surp,ep=adj?h.epsAdj:h.eps;
+          const tip=adj?`Quarter ending ${esc(h.fiscal)}: ${nf(ep)} against ${nf(h.est)} expected, after taking out ${h.excl>0?'a gain':'a loss'} of ${nf(Math.abs(h.excl))} a share from investment revaluations and other non-operating items (reported ${nf(h.eps)})`
+                       :`Quarter ending ${esc(h.fiscal)}: reported ${nf(h.eps)} against ${nf(h.est)} expected, on ${esc(h.date)}`;
+          return `<span class="chip ${sp>0?'up':sp<0?'dn':''}${adj?' adj':''}" title="${tip}">${sp!=null?pct(sp/100,1):nf(ep)}${adj?'<sup>†</sup>':''}</span>`;}).join('')||'<span class="mut">—</span>'}</div></td>
         <td class="num x">${fy?`${nf(fy.eps)}<div class="nm" style="max-width:none">year ending ${dlabel(fy.date)} '${fy.date.slice(2,4)}</div>`:'—'}</td><td class="num x ${cls(fy?.chg30)}">${pct(fy?.chg30,1)}</td><td class="num x ${cls(fy?.chg90)}">${pct(fy?.chg90,1)}</td>
         <td class="num x"><span class="up">${fy?fy.up30:'—'}</span> / <span class="dn">${fy?fy.down30:'—'}</span></td></tr>`;}).join('')+'</tbody>';
     $('valT').innerHTML='<thead><tr><th>Stock</th><th class="x">Market value</th><th class="x">P/E</th><th>Forward P/E</th><th>PEG</th><th class="x">EV/EBITDA</th><th>Revenue growth</th><th class="x">EPS growth</th><th class="x">Operating margin</th><th class="x">Return on equity</th><th style="text-align:left">52-week range</th></tr></thead><tbody>'+
