@@ -1162,12 +1162,13 @@ class Engine:
     def fundamentals(self, sym: str) -> dict:
         """Valuation, earnings and estimates for one stock, as the page shows them."""
         ov = self.store.get(f"ov:{sym}") or {}
+        hist = normalize.adjusted((self.store.get(f"earn:{sym}") or {}).get("q") or [],
+                                  (self.store.get(f"inc:{sym}") or {}).get("q") or [])
+        pe_adj = normalize.trailing_pe(hist, (self.store.get(f"quote:{sym}") or {}).get("last"))
         return {"sector": (ov.get("sector") or "").title() or None,
                 "industry": (ov.get("industry") or "").title() or None,
-                "val": ov.get("val"), "pe": ov.get("pe"), "fpe": ov.get("fpe"), "mktcap": ov.get("mktcap"),
-                "earn": {"next": self.next_earnings(sym),
-                         "hist": normalize.adjusted((self.store.get(f"earn:{sym}") or {}).get("q") or [],
-                                                    (self.store.get(f"inc:{sym}") or {}).get("q") or [])},
+                "val": ov.get("val"), "pe": ov.get("pe"), "peAdj": pe_adj, "fpe": ov.get("fpe"), "mktcap": ov.get("mktcap"),
+                "earn": {"next": self.next_earnings(sym), "hist": hist},
                 "est": {k: v for k, v in (self.store.get(f"est:{sym}") or {}).items() if k in ("fy1", "fy2", "q1")}}
 
     async def _ensure_history(self, sym: str):

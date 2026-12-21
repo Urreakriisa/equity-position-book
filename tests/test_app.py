@@ -1427,3 +1427,13 @@ def test_eps_normalisation_takes_out_revaluation_gains():
     assert "epsAdj" not in normalize.adjusted([{"fiscal": "2026-06-30", "eps": 0.6, "est": 0.55, "surp": 9}], ibkr)[0]
     # a quarter missing from the income statement passes through unchanged
     assert normalize.adjusted([{"fiscal": "2030-01-01", "eps": 1, "est": 1, "surp": 0}], income)[0] == {"fiscal": "2030-01-01", "eps": 1, "est": 1, "surp": 0}
+
+
+def test_adjusted_trailing_pe_uses_adjusted_quarters():
+    from app import normalize
+    hist = [{"fiscal": "2026-09-30", "eps": 2.19, "epsAdj": 3.23}, {"fiscal": "2026-06-30", "eps": 9.21, "epsAdj": 2.92},
+            {"fiscal": "2026-03-31", "eps": 5.15, "epsAdj": 2.84}, {"fiscal": "2025-12-31", "eps": 2.82}]
+    pe = normalize.trailing_pe(hist, 300.0)
+    assert pe["eps"] == 11.81 and pe["pe"] == round(300 / 11.81, 2) and pe["reported"] == round(300 / 19.37, 2)
+    assert normalize.trailing_pe([{"eps": 1.0}] * 4, 50.0) is None          # nothing adjusted: the feed's P/E stands
+    assert normalize.trailing_pe(hist[:3], 300.0) is None                   # fewer than four quarters

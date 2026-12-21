@@ -29,6 +29,19 @@ def _usual(quarters: list[dict], i: int) -> float | None:
     return median(prev) if len(prev) >= MIN_HISTORY else None
 
 
+def trailing_pe(hist: list[dict], price: float | None) -> dict | None:
+    """Price over the last four quarters' adjusted EPS, when at least one of those
+    quarters was adjusted; also the reported-basis figure for the tooltip."""
+    last4 = [h for h in hist[:4] if h.get("eps") is not None]
+    if not price or len(last4) < 4 or not any("epsAdj" in h for h in last4):
+        return None
+    adj = sum(h.get("epsAdj", h["eps"]) for h in last4)
+    rep = sum(h["eps"] for h in last4)
+    if adj <= 0:
+        return None
+    return {"pe": round(price / adj, 2), "reported": round(price / rep, 2) if rep > 0 else None, "eps": round(adj, 2)}
+
+
 def adjusted(hist: list[dict], income: list[dict]) -> list[dict]:
     """hist: parse_earnings rows (newest first); income: parse_income rows (newest first,
     fiscal/oi/pbt/tax/ni).  Returns hist with epsAdj/surpAdj/excl added where the
