@@ -1013,19 +1013,19 @@ def test_barometer_through_the_engine(client, monkeypatch):
     now = client.get("/api/barometer").json()
     other = next(x for x in now["stances"] if x["name"] != now["stance"]["name"] and x["exposure"])
     spx_days = sorted(eng._spx_closes())
-    eng.store.put("baro:hist", {"v": eng.HIST_V, "items": [{"d": spx_days[-3], "score": 1, "zone": "Too early", "cov": 90, "stance": other["name"], "exp": other["exposure"]}]})
+    eng.store.put("baro:hist", {"v": eng.HIST_V, "items": [{"d": spx_days[-2], "score": 1, "zone": "Too early", "cov": 90, "stance": other["name"], "exp": other["exposure"]}]})
     eng.barometer_tick()
     eng.barometer_tick()
     assert len(sent) == 1 and now["stance"]["name"] in sent[0][0] and other["name"] in sent[0][1]
     assert sent[0][2] == f'baro-{days[-1]}-{now["stance"]["name"]}'
-    assert [h["d"] for h in eng.store.get("baro:hist")["items"]] == [spx_days[-3], days[-1]]
+    assert [h["d"] for h in eng.store.get("baro:hist")["items"]] == [spx_days[-2], days[-1]]
     # the paper portfolio earned the index's move times the earlier exposure
     bk, px = client.get("/api/barometer").json()["book"], eng._spx_closes()
-    move = px[days[-1]] / px[spx_days[-3]] - 1
-    assert bk["since"] == spx_days[-3] and bk["sessions"] == 1 and abs(bk["value"] - 1000 * (1 + other["exposure"] * move)) < 0.011
+    move = px[days[-1]] / px[spx_days[-2]] - 1
+    assert bk["since"] == spx_days[-2] and bk["sessions"] == 1 and abs(bk["value"] - 1000 * (1 + other["exposure"] * move)) < 0.011
     assert abs(bk["bench"] - 1000 * (1 + move)) < 0.011 and bk["right"] + bk["wrong"] == 1 and bk["changes"] == 1
     ndx, nq = client.get("/api/barometer").json()["books"][1], eng._index_closes("NDX")
-    nmove = nq[days[-1]] / nq[spx_days[-3]] - 1
+    nmove = nq[days[-1]] / nq[spx_days[-2]] - 1
     assert ndx["code"] == "NDX" and ndx["sessions"] == 1 and abs(ndx["value"] - 1000 * (1 + other["exposure"] * nmove)) < 0.011
     assert abs(ndx["bench"] - 1000 * (1 + nmove)) < 0.011 and nq[days[-1]] > 3 * px[days[-1]]      # its own index level, not the S&P's
     st = client.get("/api/state").json()
@@ -1162,6 +1162,27 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     kept = eng.store.get("baro:hist")
     assert kept["v"] == eng.HIST_V and [x["d"] for x in kept["items"]] == [prev, asof]
     assert kept["items"][0]["score"] == was["bull"] and kept["items"][0]["cov"] == was["bullCoverage"] and "prov" not in kept["items"][0]
+
+    # FRED two sessions behind (a Monday): the sessions in between come from the ETF's closes, not only the latest
+    eng.barometer_tick()
+    whole, idx = eng._spx_closes(), eng.store.get("idx:SPX")
+    eng.store.put("idx:SPX", {**idx, "c": {d: v for d, v in idx["c"].items() if d < prev}})
+    short = eng._spx_closes()
+    assert max(idx["c"]) >= prev and sorted(short) == sorted(whole) and abs(short[prev] / whole[prev] - 1) < 0.02
+    eng.store.put("idx:SPX", idx)
+    # the index series steps back a session: the reading already on record for the later close is not erased
+    before = eng._baro_hist()
+    assert [x["d"] for x in before][-2:] == [prev, asof]
+    real = eng._index_closes
+    monkeypatch.setattr(eng, "_index_closes", lambda code: {d: v for d, v in real(code).items() if d <= prev})
+    assert eng.barometer_tick()["asOf"] == prev and eng._baro_hist() == before
+    monkeypatch.setattr(eng, "_index_closes", real)
+    # a session missing inside the history is scored from data up to its close and put back
+    eng.store.put("baro:hist", {"v": eng.HIST_V, "items": [{**before[-1], "d": days[-3]}, before[-1]]})
+    eng.barometer_tick()
+    back = {x["d"]: x for x in eng._baro_hist()}
+    assert list(back) == [days[-3], prev, asof] and back[prev]["score"] == was["bull"] and "prov" not in back[prev]
+    assert back[prev]["stance"] and not any("gap" in x or "drop" in x for x in back.values())
 
     # halves round up
     total = lambda a, b: bm._total({"x": {"score": 1}, "y": {"score": 0}}, (("x", "g", "n", a), ("y", "g", "n", b)), {"x": "", "y": ""})[0]

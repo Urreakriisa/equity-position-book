@@ -576,6 +576,15 @@ class Engine:
         """An index's closes from FRED, plus the latest session scaled from its ETF when FRED is a day behind."""
         closes = dict((self.store.get(f"idx:{code}") or {}).get("c") or {})
         cl = self.close_level(code) if closes else None
+        lv = self.index_levels(code) if closes else None
+        if lv:
+            # Every session FRED has not published yet, not only the latest: on a Monday FRED can still
+            # end on Thursday while the ETF's quote is already on the new session, and Friday's close
+            # must not fall out of the series (the barometer would step back a session and lose a reading).
+            last = max(closes)
+            for r in (self.store.get(f"hist:{INDEX_ETFS[code][1]}") or {}).get("rows") or []:
+                if r[0] > last:
+                    closes[r[0]] = round(lv["close"] * r[4] / lv["etfClose"], 2)
         if cl and cl["date"] and cl["date"] > max(closes):
             closes[cl["date"]] = round(cl["level"], 2)
         done = last_session()                    # a session still trading is not a close
@@ -696,18 +705,29 @@ class Engine:
         if not items or not days:
             return
         asof, first = days[-1], 0 if old else None
+        # A session inside the live history with no reading (one was lost, or the app was down at that
+        # close) is scored now from data up to its close, like a provisional one.
+        have = {h["d"] for h in items}
+        gaps = [d for d in days if items[0]["d"] < d < min(asof, items[-1]["d"]) and d not in have]
+        items = sorted(items + [{"d": d, "prov": True, "gap": True} for d in gaps], key=lambda h: h["d"])
         for i, h in enumerate(items):
             if h["d"] >= asof or not (old or h.get("prov")):
                 continue
             first = i if first is None else first
+            gap = h.pop("gap", False)
             r = self._barometer_at(h["d"])
             if r["bull"] is not None and r["asOf"] == h["d"]:
                 h.update({"score": r["bull"], "zone": r["bullZone"], "cov": r["bullCoverage"], "side": r["side"]})
+            elif gap:
+                h["drop"] = True                       # that close cannot be scored: leave the gap
+                continue
             if r["pending"] and sum(1 for d in days if d > h["d"]) < self.SETTLE_AFTER:
                 h["prov"] = True
             else:
                 h.pop("prov", None)
         if first is not None:
+            items = [h for h in items if not h.get("drop")]
+            first = min(first, len(items) - 1)
             if old:                                    # so the reconstruction stops where the live history starts
                 self._baro_put(items)
             self._restance(items, first)
@@ -909,6 +929,10 @@ class Engine:
                  "stance": st["name"], "exp": st["exposure"]}
         if b["pending"]:
             entry["prov"] = True                       # an input has not reached this close yet: see _baro_settle
+        if any(b["asOf"] < h["d"] <= last_session() for h in hist):
+            # The index series ends before a close already on record (its source is a session behind):
+            # the stored readings stand, and nothing is written until the series catches up.
+            return b
         if same != entry:
             self._baro_put([h for h in hist if h["d"] < b["asOf"]] + [entry])      # also drops a reading taken mid-session
         # One alert when the hypothetical stance changes from the previous session's.
