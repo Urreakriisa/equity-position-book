@@ -190,24 +190,31 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   weights; the tab says how much of the weight was scored.
 - One reading per session is kept for the history line. When the reading moves
   into a new zone, a push alert goes to every device with alerts enabled.
-- **Hypothetical stance and paper portfolio:** never short. Exposure is the
-  average of two legs. The *barometer leg* is 100% long at a reading of 65 or
-  more, 50% long from 50 to 64 and in cash below 50, and a new band takes
-  effect only after three consecutive closes in it. The *trend leg* is 100%
-  long while the S&P 500 is above its 200-day average, else in cash. In a
-  selloff, a reading confirmed in the top band (65 or more for three closes)
-  overrides the trend leg: exposure is 100%. Tested from March 2008 to 2026
-  with dividends and interest on cash, that raised the stance's alpha against
-  the S&P 500 from 3.8% to 4.5% a year (Nasdaq-100: 3.8% to 4.3%) and its
-  return from 9.1% to 10.1%, with the same worst drawdown of 19%; through the
-  2008 crash it changed nothing, because the reading was never confirmed. The
-  result is sensitive: nearby settings took the whole of the 2020 fall. The stance
-  is named Neutral (0%), Conservative long (up to 50%) or Aggressive long
-  (above 50%). These rules came from an 18-year test (2008-2026) of the six
-  signs with long histories: shorting lost money in all sixteen variants
-  tried, daily switching whipsawed, and blending with the trend rule gave the
-  best risk-adjusted result. Changing the rules bumps `Engine.HIST_V`, which
-  restarts the live history and paper portfolios. A stance is taken only once
+- **Hypothetical stance and paper portfolio:** never short. The stance is the
+  share invested. *Near the highs* (the top signs are being read) it is 100%
+  long while the S&P 500 is above its 200-day average and 50% below it; the
+  top signs do not set it. *In a selloff* it is 100% long at a reading of 65 or
+  more, 50% from 50 to 64 and in cash below 50, and a new band takes effect
+  only after three consecutive closes in it. *After a low is confirmed* (65 or
+  more for three closes in a selloff) the stance is held at 100% until the
+  S&P 500 closes below the close where the low was confirmed, or the index is
+  back within 5% of its high: the signs of a low fade as the market recovers,
+  and without the hold that fading read as a reason to sell. Tested on every
+  close from March 2008 to December 2026 (`tools/barometer_backtest.py`; no
+  dividends, interest or costs; only the signs with a history): buy and hold
+  returned 9.2% a year with a worst drawdown of 52%; the earlier rule (the
+  average of a barometer leg and a 200-day leg) 8.8% and 24%; these rules
+  11.4% and 24%. Since 2010 alone they returned 11.3% against buy and hold's
+  11.6%, with a 24% drawdown against 34%. Most of the hold's gain came from
+  two recoveries, 2009 and 2020, and about 35 variants were tried, so part of
+  the result is luck; the confirmation count and the 65 threshold were left
+  alone because their alternatives helped one half of the history and hurt
+  the other. The stance is named Neutral (0%), Conservative long (up to 50%)
+  or Aggressive long (above 50%). An earlier 18-year test found that shorting
+  lost money in all sixteen variants tried and that daily switching
+  whipsawed. Changing the rules bumps `Engine.HIST_V`; the readings on record
+  are kept and their stances set again under the new rules, which
+  restates the paper portfolios. A stance is taken only once
   60% of the active side's weights are measured. Two $1,000 paper portfolios, one in the S&P 500 and one in the
   Nasdaq-100, each earn their index's move each session times the exposure set
   at the previous close, and are shown against $1,000 held in that index, with the share of sessions in

@@ -670,8 +670,8 @@ class Engine:
                 out.append(row)
         return out
 
-    HIST_V = 6          # bumped when the stance rules change, which restarts the live history and paper portfolios
-    HIST_RESCORE = 5    # an older history that is re-scored in place, not dropped (see _baro_settle)
+    HIST_V = 7          # bumped when the stance rules change: the readings are kept and their stances set again (see HIST_RESCORE)
+    HIST_RESCORE = 6    # an older history that is re-scored in place, not dropped (see _baro_settle)
     SETTLE_AFTER = 3    # sessions after which a reading still waiting for late data is closed as it stands
 
     def _baro_hist(self) -> list[dict]:
@@ -739,28 +739,9 @@ class Engine:
         return [{**h, "spx": spx.get(h["d"]), "ndx": ndx.get(h["d"])} for h in trend]
 
     def _stances(self, series: list[dict]) -> list[dict]:
-        """The stance at each close of a reading series ({d, score, cov}): the confirmed band and the trend leg."""
-        if not series:
-            return []
-        spx = self._spx_closes()
-        days = sorted(spx)
-        pos = {d: i for i, d in enumerate(days)}
-        raw = [barometer.band(h["score"], h.get("cov") or 0) for h in series]
-        inforce = barometer.confirmed(raw)
-        out = []
-        for h, k in zip(series, inforce):
-            i = pos.get(h["d"])
-            trend = barometer.trend_up([spx[d] for d in days[max(0, i - barometer.TREND_DAYS + 1):i + 1]]) if i is not None else None
-            st = barometer.stance(h["score"], max(h.get("cov") or 0, barometer.MIN_COVERAGE), k, trend, h.get("side") == "bottom")
-            out.append({"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"], "st": st})
-        # The heads-up for the latest close only: where the stance is heading before it changes.
-        i = pos.get(series[-1]["d"])
-        gap = None
-        if i is not None and i + 1 >= barometer.TREND_DAYS:
-            window = [spx[d] for d in days[i - barometer.TREND_DAYS + 1:i + 1]]
-            gap = 100 * (window[-1] / (sum(window) / len(window)) - 1)
-        out[-1]["st"]["outlook"] = barometer.outlook([h["score"] for h in series], raw, inforce[-1], gap)
-        return out
+        """The stance at each close of a reading series ({d, score, cov, side}): see barometer.stances."""
+        sts = barometer.stances(series, self._spx_closes())
+        return [{"d": h["d"], "score": h["score"], "stance": st["name"], "exp": st["exposure"], "st": st} for h, st in zip(series, sts)]
 
     def barometer_now(self) -> dict:
         b = self._barometer_raw()

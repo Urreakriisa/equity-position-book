@@ -19,14 +19,22 @@ SERIES_DAYS = 60
 MIN_STOCKS = 50            # fewer than this and the breadth counts are not shown
 
 ZONES = ((65, "Confirmed"), (35, "Forming"), (0, "Too early"))
-# In a selloff, a reading confirmed in the top band sets exposure to 100% whatever the trend leg says:
-# on 2008-2026 that raised the stance's alpha against the S&P 500 from 3.8% to 4.5% a year with the
-# same worst drawdown, because the 200-day rule kept the stance in cash through the rebounds.
-# The hypothetical stance. Never short: an 18-year test (2008-2026) found that shorting lost money
-# in every variant tried, and that daily switching whipsawed. Exposure is the average of two legs:
-#   the barometer leg  - 100% long at 65 or more, 50% at 50 to 64, cash below 50, and a new band
-#                        counts only after CONFIRM consecutive closes in it;
-#   the trend leg      - 100% long while the S&P 500 is above its TREND_DAYS-day average, else cash.
+# The hypothetical stance: the share of the portfolio invested. Never short: an 18-year test (2008-2026)
+# found that shorting lost money in every variant tried, and that daily switching whipsawed.
+#   Near the highs (the top signs are being read): 100% long while the S&P 500 is above its
+#     TREND_DAYS-day average, 50% below it. The top signs do not set the stance: on 2008-2026 the
+#     sessions after a high top score returned no less than the others.
+#   In a selloff (the bottom signs are being read): 100% long at 65 or more, 50% at 50 to 64, cash
+#     below 50, and a new band counts only after CONFIRM consecutive closes in it.
+#   After a low is confirmed (the top band in force in a selloff) the stance is held at 100% until the
+#     S&P 500 closes below the close where the low was confirmed, or the selloff ends. The signs of a
+#     low fade as the market recovers, and without the hold that fading read as a reason to sell.
+# Tested on every close from March 2008 to December 2026 with the signs that have a history (no
+# surveys, put/call, credit spread or estimates), $1,000 in the S&P 500, no costs or dividends:
+#   buy and hold 9.2% a year, worst drawdown -52%; the earlier rule (average of a barometer leg and a
+#   200-day leg) 8.8% and -24%; with the hold 10.7% and -24%; with all three changes 11.4% and -24%.
+# Since 2010 alone it is 11.3% against buy and hold's 11.6%, with a -24% drawdown against -34%.
+# Most of the hold's gain came from two recoveries (2009 and 2020).
 STANCES = ((65, "Aggressive long", 1.0), (50, "Conservative long", 0.5), (0, "Neutral", 0.0))
 CONFIRM = 3
 TREND_DAYS = 200
@@ -120,7 +128,7 @@ def zone(score: float) -> str:
 
 
 def band(bull: float | None, coverage: float = 100) -> int:
-    """0 cash, 1 half long, 2 fully long: the barometer leg's band for one reading."""
+    """0 cash, 1 half long, 2 fully long: the reading's band."""
     if bull is None or coverage < MIN_COVERAGE:
         return 0
     return 2 if bull >= STANCES[0][0] else 1 if bull >= STANCES[1][0] else 0
@@ -149,16 +157,36 @@ def trend_up(closes: list[float], n: int = TREND_DAYS) -> bool | None:
 LEG = (0.0, 0.5, 1.0)
 NEAR = 8                    # points from a band's edge that count as close to it
 AVG_DAYS = 10               # the reading's simple moving average, as drawn on the trend chart
-TREND_NEAR = 2.0            # % from the 200-day average that counts as close to switching the trend leg
+TREND_NEAR = 2.0            # % from the 200-day average that counts as close to the trend rule switching
 
 
-def outlook(scores: list[float], raw: list[int], in_force: int, trend_gap: float | None = None) -> dict:
+HOLD_NEAR = 2.0             # % above the hold's floor that counts as close to ending it
+
+
+def outlook(scores: list[float], raw: list[int], in_force: int, trend_gap: float | None = None,
+            side: str | None = None, hold: dict | None = None, price: float | None = None) -> dict:
     """A heads-up on where the stance is heading, before it changes.
     scores and raw are the readings and their own bands up to today; in_force is the confirmed band.
-    'Trending towards a buy' when a move to a higher band is being confirmed, or the reading is rising
-    (above its 10-session average) and within NEAR points of the next band; the mirror for a sell."""
+    In a selloff: 'Trending towards a buy' when a move to a higher band is being confirmed, or the
+    reading is rising (above its 10-session average) and within NEAR points of the next band; the
+    mirror for a sell. While a confirmed low is held, only the hold's floor matters. Near the highs,
+    only the 200-day average does (trend_gap: % the index is above it)."""
     today, score = raw[-1], scores[-1]
     avg = sum(scores[-AVG_DAYS:]) / len(scores[-AVG_DAYS:])
+    if hold:
+        gap = 100 * (price / hold["ref"] - 1) if price else None
+        close = gap is not None and gap <= HOLD_NEAR
+        why = (f"Held at 100% since the low confirmed on {hold['since']}. The hold ends if the S&P 500 closes below {hold['ref']:,.2f}"
+               + (f", {gap:.1f}% under the latest close" if gap is not None else "")
+               + f", or once the index is back within {CORRECTION:g}% of its one-year high.")
+        return {"label": "Trending towards a sell" if close else "No change in sight", "why": why, "avg": round(avg, 1)}
+    if side == "top" and trend_gap is not None:
+        up = trend_gap > 0
+        why = (f"The S&P 500 is {abs(trend_gap):.1f}% {'above' if up else 'below'} its {TREND_DAYS}-day average; "
+               f"a close {'below' if up else 'above'} it would {'cut the stance to 50%' if up else 'restore 100%'}.")
+        near = abs(trend_gap) <= TREND_NEAR
+        return {"label": ("Trending towards a sell" if up else "Trending towards a buy") if near else "No change in sight",
+                "why": why, "avg": round(avg, 1)}
     floors = (None, STANCES[1][0], STANCES[0][0])          # the reading at which band 1 and band 2 start
     if today != in_force:
         run = 0
@@ -168,50 +196,86 @@ def outlook(scores: list[float], raw: list[int], in_force: int, trend_gap: float
             run += 1
         run = min(run, CONFIRM - 1)
         label = "Trending towards a buy" if today > in_force else "Trending towards a sell"
-        why = (f"The reading has closed {run} of the {CONFIRM} sessions in a row needed to move the barometer leg "
+        why = (f"The reading has closed {run} of the {CONFIRM} sessions in a row needed to move the stance "
                f"to {LEG[today]:.0%} long." if today > in_force else
-               f"The reading has closed {run} of the {CONFIRM} sessions in a row that would cut the barometer leg to {LEG[today]:.0%} long.")
+               f"The reading has closed {run} of the {CONFIRM} sessions in a row that would cut the stance to {LEG[today]:.0%} long.")
     elif in_force < 2 and floors[in_force + 1] - score <= NEAR and score > avg:
         gap = floors[in_force + 1] - score
         label = "Trending towards a buy"
-        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} below {floors[in_force + 1]}, where the barometer leg would start moving to "
+        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} below {floors[in_force + 1]}, where the stance would start moving to "
                f"{LEG[in_force + 1]:.0%} long, and above its {AVG_DAYS}-session average of {avg:.0f}.")
     elif in_force > 0 and score - floors[in_force] <= NEAR and score < avg:
         gap = score - floors[in_force]
         label = "Trending towards a sell"
-        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} above {floors[in_force]}, below which the barometer leg would start moving to "
+        why = (f"The reading is {gap:g} point{'s' if gap != 1 else ''} above {floors[in_force]}, below which the stance would start moving to "
                f"{LEG[in_force - 1]:.0%} long, and under its {AVG_DAYS}-session average of {avg:.0f}.")
     else:
         label = "No change in sight"
         why = f"The reading is {'above' if score > avg else 'below' if score < avg else 'at'} its {AVG_DAYS}-session average of {avg:.0f} and not close to another band."
-    if trend_gap is not None and abs(trend_gap) <= TREND_NEAR:
-        why += (f" The S&P 500 is {abs(trend_gap):.1f}% {'below' if trend_gap < 0 else 'above'} its {TREND_DAYS}-day average; "
-                f"a close {'above' if trend_gap < 0 else 'below'} it would {'add' if trend_gap < 0 else 'remove'} the trend leg.")
-        if label == "No change in sight":
-            label = "Trending towards a buy" if trend_gap < 0 else "Trending towards a sell"
     return {"label": label, "why": why, "avg": round(avg, 1)}
 
 
 def stance(bull: float | None, coverage: float, in_force: int | None = None, trend: bool | None = None,
-           selloff: bool = False) -> dict:
-    """The hypothetical stance: the average of the barometer leg (the confirmed band; today's own
-    band when no history is given) and the trend leg. With no trend reading the barometer leg stands alone.
-    In a selloff a confirmed top band overrides the trend leg: fully long, whatever the 200-day average says."""
+           side: str | None = None, hold: dict | None = None) -> dict:
+    """The hypothetical stance (see the rules above STANCES). in_force is the confirmed band (today's own
+    band when no history is given); trend is whether the S&P 500 is above its 200-day average; side is
+    which signs are being read ('top' near the highs, 'bottom' in a selloff); hold is {since, ref} while
+    a confirmed low is being held."""
     if bull is None or coverage < MIN_COVERAGE:
         return {"name": "No stance", "exposure": 0.0, "why": f"Fewer than {MIN_COVERAGE}% of the weights are measured."}
     today = band(bull, coverage)
     k = today if in_force is None else in_force
     leg = LEG[k]
-    override = selloff and in_force == 2 and trend is False
-    exp = leg if trend is None or override else round((leg + (1.0 if trend else 0.0)) / 2, 2)
+    if side == "top" and trend is not None:
+        exp = 1.0 if trend else 0.5
+        why = (f"Near the highs the stance follows the trend, not the top signs: {exp:.0%} long with the S&P 500 "
+               f"{'above' if trend else 'below'} its {TREND_DAYS}-day average")
+    elif hold:
+        exp = 1.0
+        why = (f"100% long: a low was confirmed on {hold['since']} and is held until the S&P 500 closes below "
+               f"{hold['ref']:,.2f} or the selloff ends (reading {bull:g})")
+    else:
+        exp = leg
+        why = f"{leg:.0%} long on the confirmed band of the reading (reading {bull:g}"
+        why += ")" if k == today else f"; a move to the {LEG[today]:.0%} band needs {CONFIRM} closes in a row)"
     name = "Aggressive long" if exp > 0.5 else "Conservative long" if exp > 0 else "Neutral"
-    why = f"Barometer leg {leg:.0%} long (reading {bull:g}"
-    why += ")" if k == today else f"; a move to the {LEG[today]:.0%} band needs {CONFIRM} closes in a row)"
-    if override:
-        why += f"; a confirmed reading in a selloff overrides the trend leg, which would be in cash with the S&P 500 below its {TREND_DAYS}-day average"
-    elif trend is not None:
-        why += f"; trend leg {'100% long: the S&P 500 is above' if trend else 'in cash: the S&P 500 is below'} its {TREND_DAYS}-day average"
-    return {"name": name, "exposure": exp, "why": why + ".", "leg": leg, "trend": trend, "band": k, "raw": today, "override": override}
+    return {"name": name, "exposure": exp, "why": why + ".", "leg": leg, "trend": trend, "band": k, "raw": today,
+            "hold": hold or None}
+
+
+def stances(series: list[dict], closes: dict[str, float]) -> list[dict]:
+    """The stance at each close of a reading series ({d, score, cov, side}), given the S&P 500's closes:
+    the confirmed band, the 200-day trend, and the hold that follows a confirmed low. The last one
+    carries the heads-up on where the stance is heading."""
+    if not series:
+        return []
+    days = sorted(closes)
+    pos = {d: i for i, d in enumerate(days)}
+    raw = [band(h["score"], h.get("cov") or 0) for h in series]
+    inforce = confirmed(raw)
+    out, held, was2, start = [], None, False, None
+    for h, k in zip(series, inforce):
+        i, px, side = pos.get(h["d"]), closes.get(h["d"]), h.get("side")
+        trend = trend_up([closes[d] for d in days[max(0, i - TREND_DAYS + 1):i + 1]]) if i is not None else None
+        if side != "bottom":
+            held = None                                        # the selloff is over: the trend rule takes it from here
+        elif px is not None:
+            if held and px < held["ref"]:
+                held = None                                    # the low failed
+            if k == 2:
+                if not was2:
+                    start = {"since": h["d"], "ref": px}       # the close where this low was confirmed
+                if not held and start and px >= start["ref"]:
+                    held = start
+        was2 = side == "bottom" and k == 2
+        out.append(stance(h["score"], max(h.get("cov") or 0, MIN_COVERAGE), k, trend, side, held))
+    i, gap = pos.get(series[-1]["d"]), None
+    if i is not None and i + 1 >= TREND_DAYS:
+        window = [closes[d] for d in days[i - TREND_DAYS + 1:i + 1]]
+        gap = 100 * (window[-1] / (sum(window) / len(window)) - 1)
+    out[-1]["outlook"] = outlook([h["score"] for h in series], raw, inforce[-1], gap, series[-1].get("side"), out[-1].get("hold"),
+                                 closes.get(series[-1]["d"]))
+    return out
 
 
 def book(history: list[dict], spx: dict[str, float] | None, start: float = BOOK_START) -> dict:

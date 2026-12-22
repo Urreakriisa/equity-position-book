@@ -852,7 +852,7 @@ def test_barometer_scoring():
     assert b.rsi([100 + i for i in range(80)])[-1] == 100.0 and b.rsi([100.0] * 10) == [] and 40 < b.rsi([100 + (i % 2) for i in range(80)])[-1] < 60
     assert [b.zone(x) for x in (0, 34, 35, 64, 65, 100)] == ["Too early"] * 2 + ["Forming"] * 2 + ["Confirmed"] * 2
     # the hypothetical stance: by the 0 (bearish) to 100 (bullish) reading, once enough of the weights are measured
-    # never short. The barometer leg alone: cash under 50, half long to 64, fully long from 65
+    # never short. The reading's band alone: cash under 50, half long to 64, fully long from 65
     names = [b.stance(x, 100)["name"] for x in (0, 19, 20, 34, 35, 49, 50, 64, 65, 100)]
     assert names == ["Neutral"] * 6 + ["Conservative long"] * 2 + ["Aggressive long"] * 2
     assert b.stance(80, 59)["name"] == "No stance" and b.stance(None, 0)["exposure"] == 0.0 and b.stance(80, 60)["exposure"] == 1.0
@@ -860,15 +860,28 @@ def test_barometer_scoring():
     # a new band counts only after three closes in a row; a one- or two-day visit changes nothing
     assert b.confirmed([0, 2, 2, 0, 2, 2, 2, 1, 1, 1, 0]) == [0, 0, 0, 0, 0, 0, 2, 2, 2, 1, 1] and b.confirmed([]) == []
     assert b.confirmed([1, 0, 0, 2, 0, 0, 0]) == [1, 1, 1, 1, 1, 1, 0]                                # the count restarts when the band changes
-    # the trend leg, and the average of the two legs
+    # the stance. In a selloff (and with no side given) the confirmed band alone sets it: no 200-day half
     assert b.trend_up([100.0] * 199 + [101.0]) is True and b.trend_up([100.0] * 199 + [99.0]) is False and b.trend_up([1.0] * 50) is None
-    assert [b.stance(70, 100, k, t)["exposure"] for k, t in ((2, True), (2, False), (1, True), (0, True), (0, False), (1, None))] == [1.0, 0.5, 0.75, 0.5, 0.0, 0.5]
-    assert b.stance(70, 100, 0, False)["name"] == "Neutral" and "needs 3 closes" in b.stance(70, 100, 0, False)["why"]
-    # in a selloff a confirmed top band overrides the trend leg; a lower band, or no selloff, does not
-    over = b.stance(70, 100, 2, False, selloff=True)
-    assert over["exposure"] == 1.0 and over["name"] == "Aggressive long" and over["override"] is True and "overrides the trend leg" in over["why"]
-    assert [b.stance(70, 100, k, t, selloff=True)["exposure"] for k, t in ((2, True), (1, False), (0, False), (1, True))] == [1.0, 0.25, 0.0, 0.75]
-    assert b.stance(70, 100, 2, False)["exposure"] == 0.5 and b.stance(70, 100, 2, False)["override"] is False
+    assert [b.stance(70, 100, k, t, "bottom")["exposure"] for k, t in ((2, True), (2, False), (1, True), (1, False), (0, True), (0, False), (1, None))] == [1.0, 1.0, 0.5, 0.5, 0.0, 0.0, 0.5]
+    assert b.stance(70, 100, 0, False, "bottom")["name"] == "Neutral" and "needs 3 closes" in b.stance(70, 100, 0, False, "bottom")["why"]
+    # near the highs the top signs do not set it: fully long above the 200-day average, half below, whatever the band
+    assert [b.stance(x, 100, k, t, "top")["exposure"] for x, k, t in ((90, 2, True), (20, 0, True), (90, 2, False), (20, 0, False))] == [1.0, 1.0, 0.5, 0.5]
+    assert "not the top signs" in b.stance(20, 100, 0, True, "top")["why"] and b.stance(20, 100, 0, None, "top")["exposure"] == 0.0     # no 200-day history: the band
+    # a confirmed low is held at 100% whatever the reading does next
+    held = b.stance(30, 100, 0, False, "bottom", {"since": "2026-12-17", "ref": 7196.6})
+    assert held["exposure"] == 1.0 and held["name"] == "Aggressive long" and "7,196.60" in held["why"] and held["hold"]["since"] == "2026-12-17"
+    assert b.stance(30, 100, 0, False, "bottom")["hold"] is None
+    # the whole series: a selloff whose low is confirmed, fades, fails, and is confirmed again lower down
+    ds = [f"2030-01-{i:02d}" for i in range(1, 15)]
+    px = dict(zip(ds, [100, 100, 100, 101, 102, 103, 104, 99, 98, 97, 96, 97, 98, 99]))
+    rd = [70, 70, 70, 40, 40, 40, 40, 40, 40, 70, 70, 70, 40, 40]
+    sts = b.stances([{"d": d, "score": r, "cov": 100, "side": "bottom"} for d, r in zip(ds, rd)], px)
+    #       confirmed at 100 on the 3rd ...held through the fade... failed at 99 (cash: the band is 0) ...confirmed again at 97, held
+    assert [x["exposure"] for x in sts] == [1.0] * 7 + [0.0] * 4 + [1.0] * 3
+    assert sts[6]["hold"] == {"since": "2030-01-01", "ref": 100} and sts[7]["hold"] is None and sts[-1]["hold"] == {"since": "2030-01-12", "ref": 97}
+    assert sts[-1]["outlook"]["label"] == "No change in sight" and "closes below 97.00, 2.1% under the latest close" in sts[-1]["outlook"]["why"]
+    top = b.stances([{"d": d, "score": r, "cov": 100, "side": "bottom" if i < 7 else "top"} for i, (d, r) in enumerate(zip(ds, rd))], px)
+    assert top[6]["hold"] and top[7]["hold"] is None and b.stances([], px) == []                      # back near the highs: the hold is over
     # the heads-up: where the stance is heading before it changes
     quiet = [30.0] * 12
     o = b.outlook(quiet + [46.0], [0] * 13, 0)
@@ -879,10 +892,12 @@ def test_barometer_scoring():
     o = b.outlook([70.0] * 10 + [66.0], [2] * 11, 2)
     assert o["label"] == "Trending towards a sell" and "1 point above 65" in o["why"]
     assert b.outlook([70.0] * 10 + [60.0], [2] * 10 + [1], 2)["label"] == "Trending towards a sell"
-    near = b.outlook(quiet, [0] * 12, 0, -1.2)                                                       # the index is just under its 200-day average
-    assert near["label"] == "Trending towards a buy" and "1.2% below its 200-day average" in near["why"]
-    assert b.outlook([80.0] * 12, [2] * 12, 2, 1.0)["label"] == "Trending towards a sell" and b.outlook(quiet, [0] * 12, 0, -9.0)["label"] == "No change in sight"
-    assert b.stance(30, 100, 0, True)["name"] == "Conservative long" and "above its 200-day average" in b.stance(30, 100, 0, True)["why"]
+    near = b.outlook(quiet, [0] * 12, 0, -1.2, "top")                                                # near the highs, the index just under its 200-day average
+    assert near["label"] == "Trending towards a buy" and "1.2% below its 200-day average" in near["why"] and "restore 100%" in near["why"]
+    assert b.outlook([80.0] * 12, [2] * 12, 2, 1.0, "top")["label"] == "Trending towards a sell" and b.outlook(quiet, [0] * 12, 0, -9.0, "top")["label"] == "No change in sight"
+    assert b.outlook(quiet, [0] * 12, 0, -1.2, "bottom")["label"] == "No change in sight"            # in a selloff the 200-day average sets nothing
+    closing = b.outlook(quiet, [0] * 12, 0, None, "bottom", {"since": "2030-01-12", "ref": 97}, 98.0)
+    assert closing["label"] == "Trending towards a sell" and "1.0% under the latest close" in closing["why"]   # within 2% of the hold's floor
     # which side speaks: this index sits 9% under its high, a selloff, so the bottom score is the reading
     assert r["index"]["drawdown"] < -5 and r["side"] == "bottom" and r["bull"] == r["score"] and r["bullZone"] == r["zone"]
     assert "Selloff" in r["regime"] and r["stance"] == b.stance(r["score"], r["coverage"]) and len(r["top"]["signals"]) == 12
