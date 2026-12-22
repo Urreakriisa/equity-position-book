@@ -188,6 +188,12 @@ The exact thresholds are shown beside each sign and live in `app/barometer.py`.
   the backdrop series as `cx`.
 - A sign with no data is left out and the reading is scored on the remaining
   weights; the tab says how much of the weight was scored.
+- Every sign's score is kept for each close (`baro:signs`), with the first
+  provisional scoring beside the final one. The public feed's `signRecord`
+  shows, sign by sign, what the S&P 500 did over the next 5 and 20 sessions
+  after closes where the sign was met, partly met or not met. It is there to
+  test the signs and their weights as closes accumulate; a few dozen closes
+  show nothing yet.
 - One reading per session is kept for the history line. When the reading moves
   into a new zone, a push alert goes to every device with alerts enabled.
 - **Hypothetical stance and paper portfolio:** never short. The stance is the

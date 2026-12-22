@@ -718,6 +718,7 @@ class Engine:
             r = self._barometer_at(h["d"])
             if r["bull"] is not None and r["asOf"] == h["d"]:
                 h.update({"score": r["bull"], "zone": r["bullZone"], "cov": r["bullCoverage"], "side": r["side"]})
+                self._log_signs(r)
             elif gap:
                 h["drop"] = True                       # that close cannot be scored: leave the gap
                 continue
@@ -894,6 +895,57 @@ class Engine:
         text = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
         return f" Provisional: {text} {'is' if len(names) == 1 else 'are'} not in for this close yet; the reading is final once {'it arrives' if len(names) == 1 else 'they arrive'}."
 
+    SIGNS_KEEP = 2000   # closes of sign scores kept: about eight years
+
+    def _log_signs(self, b: dict) -> None:
+        """Keep every sign's score for the close in reading b, so each sign can later be checked against
+        what the market did next. 's' is the latest scoring of that close (final once nothing is pending);
+        'p' is the first provisional one, kept to show how much late data moves a reading."""
+        d = b.get("asOf")
+        if not d or b.get("bull") is None:
+            return
+        items = (self.store.get("baro:signs") or {}).get("items") or []
+        old = next((x for x in items if x["d"] == d), None)
+        row = {"d": d, "side": b["side"], "reading": b["bull"], "signs": b.get("signsScore", b.get("score")), "look": b.get("outlook"),
+               "top": b["top"]["score"], "s": {x["key"]: x["score"] for x in b["signals"] + b["top"]["signals"]}}
+        if b.get("pending"):
+            row["prov"] = True
+        first = (old or {}).get("p") or ((old or {}).get("s") if (old or {}).get("prov") else None) or (row["s"] if row.get("prov") else None)
+        if first:
+            row["p"] = first
+        if old != row:
+            self.store.put("baro:signs", {"items": sorted([x for x in items if x["d"] != d] + [row], key=lambda x: x["d"])[-self.SIGNS_KEEP:]})
+
+    def sign_record(self, horizons=(5, 20)) -> dict:
+        """Each sign's record so far: after closes where it scored 1, 0.5 or 0, the S&P 500's average move
+        over the next 5 and 20 sessions (%), with how many closes that rests on, against all recorded closes.
+        Only settled closes count. With few closes it shows nothing yet: see 'closes'."""
+        items = [x for x in (self.store.get("baro:signs") or {}).get("items") or [] if not x.get("prov")]
+        spx = self._spx_closes()
+        days = sorted(spx)
+        pos = {d: i for i, d in enumerate(days)}
+
+        def ahead(d: str, h: int) -> float | None:
+            i = pos.get(d)
+            return (spx[days[i + h]] / spx[d] - 1) * 100 if i is not None and i + h < len(days) else None
+
+        def mean(rows: list[dict], h: int) -> dict:
+            v = [f for x in rows if (f := ahead(x["d"], h)) is not None]
+            return {"n": len(v), "avg": round(sum(v) / len(v), 2) if v else None}
+
+        names = {k: (side, name) for side, sigs in (("bottom", barometer.SIGNALS), ("top", barometer.TOP_SIGNALS)) for k, _, name, _ in sigs}
+        moved = [x for x in items if x.get("p")]
+        return {"closes": len(items), "since": items[0]["d"] if items else None, "horizons": list(horizons),
+                "all": {f"f{h}": mean(items, h) for h in horizons},
+                # how far the first provisional reading of a close was from its final one, sign by sign
+                "provisional": {"closes": len(moved),
+                                "signsChanged": round(sum(sum(1 for k, v in x["s"].items() if x["p"].get(k) != v) for x in moved) / len(moved), 1) if moved else None},
+                "signs": [{"key": k, "side": side, "sign": name,
+                           "levels": {lv: {"closes": sum(1 for x in items if x["s"].get(k) == sc),
+                                           **{f"f{h}": mean([x for x in items if x["s"].get(k) == sc], h) for h in horizons}}
+                                      for lv, sc in (("met", 1), ("partly", 0.5), ("notYet", 0))}}
+                          for k, (side, name) in names.items()]}
+
     def barometer_tick(self) -> dict:
         """Recompute, keep one reading per session, and alert when the zone changes.
         The latest close's reading is rewritten as its late inputs arrive, always from data up to
@@ -902,6 +954,7 @@ class Engine:
         b = self.barometer_now()
         if b["bull"] is None or not b["asOf"]:
             return b
+        self._log_signs(b)
         hist = self._baro_hist()
         prev = next((h for h in reversed(hist) if h["d"] < b["asOf"]), None)
         same = hist[-1] if hist and hist[-1]["d"] == b["asOf"] else None
@@ -990,6 +1043,7 @@ class Engine:
                 "social": {k: v for k, v in self.social_view().items() if k in ("latest", "avg5", "sessions", "needed", "extremes", "panic5", "euphoria5", "attention", "volume", "hours")},
                 "history": [{"d": h["d"], "reading": h["score"], "est": h["est"], "spx": h.get("spx"), "ndx": h.get("ndx")} for h in b["trend"]],
                 "backtest": b["backtest"],
+                "signRecord": self.sign_record(),      # each sign against what the S&P 500 did next, from the closes recorded so far
                 "verify": {"signals": len(rows), "book": len(book), "reading": b["bull"],
                            "weights": sum(x["weight"] for x in sigs if x["score"] is not None),
                            "spxPortfolio": book[-1]["portfolio"] if book else None,

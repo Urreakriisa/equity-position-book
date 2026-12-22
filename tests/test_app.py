@@ -982,7 +982,7 @@ def test_barometer_through_the_engine(client, monkeypatch):
     assert anon.get("/api/barometer").status_code == 401
     feed = anon.get("/api/barometer/feed")
     f = feed.json()
-    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs", "blend"}
+    assert feed.status_code == 200 and set(f) == {"asOf", "build", "summary", "signals", "book", "social", "history", "backtest", "verify", "pending", "analogs", "blend", "signRecord"}
     assert f["blend"] is None and b["outlook"] is None and b["signsScore"] == b["bull"]      # no backdrop loaded: the signs stand alone
     wait = [{"key": "cx", "name": "the similar-situations outlook", "through": None}] if b["side"] == "bottom" else []
     assert f["pending"] == wait and b["pending"] == wait and ("Provisional" in f["summary"][0]["why"]) == bool(wait)      # every dated input reaches the close
@@ -1198,6 +1198,27 @@ def test_barometer_reads_every_input_at_its_own_close(client, monkeypatch):
     back = {x["d"]: x for x in eng._baro_hist()}
     assert list(back) == [days[-3], prev, asof] and back[prev]["score"] == was["bull"] and "prov" not in back[prev]
     assert back[prev]["stance"] and not any("gap" in x or "drop" in x for x in back.values())
+
+    # every sign's score is kept per close, so each sign can be checked against what the index did next
+    eng.store.put("baro:signs", {"items": []})
+    eng.store.put("fs:VIX", {"c": {d: v for d, v in vix.items() if d < asof}})
+    eng.barometer_tick()                                                         # provisional: the VIX is a session behind
+    log = eng.store.get("baro:signs")["items"]
+    assert log[-1]["d"] == asof and log[-1]["prov"] is True and log[-1]["p"] == log[-1]["s"] and len(log[-1]["s"]) == 27
+    eng.store.put("fs:VIX", {"c": vix})
+    eng.barometer_tick()                                                         # final: the first provisional scores stay beside it
+    log = eng.store.get("baro:signs")["items"]
+    assert "prov" not in log[-1] and len(log[-1]["p"]) == 27 and log[-1]["reading"] == eng._baro_hist()[-1]["score"] and [x["d"] for x in log] == sorted(x["d"] for x in log)
+    eng.store.put("baro:signs", {"items": [{**log[-1], "d": d} for d in days[-30:-25]] + log[-1:]})
+    rec = eng.sign_record()
+    px = eng._spx_closes()
+    want = round(sum((px[days[days.index(d) + 5]] / px[d] - 1) * 100 for d in days[-30:-25]) / 5, 2)
+    assert rec["closes"] == 6 and rec["since"] == days[-30] and rec["all"]["f5"] == {"n": 5, "avg": want} and rec["all"]["f20"]["n"] == 5
+    assert len(rec["signs"]) == 27 and rec["provisional"]["closes"] == 6 and rec["provisional"]["signsChanged"] >= 0
+    one = next(x for x in rec["signs"] if x["key"] == "vixSpike")
+    assert one["side"] == "bottom" and sum(v["closes"] for v in one["levels"].values()) == 6 and sum(v["f5"]["n"] for v in one["levels"].values()) == 5
+    assert client.get("/api/barometer/feed").json()["signRecord"]["closes"] == 6
+    eng.store.put("baro:signs", {"items": []})
 
     # halves round up
     total = lambda a, b: bm._total({"x": {"score": 1}, "y": {"score": 0}}, (("x", "g", "n", a), ("y", "g", "n", b)), {"x": "", "y": ""})[0]
