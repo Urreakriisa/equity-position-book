@@ -32,34 +32,11 @@ TICKER = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 MAX_LOTS = 500
 
 
-def mirror_app(target: str) -> FastAPI:
-    """A second address for the same app: every request is sent on to `target`, where the one
-    program and its one database run. Nothing is fetched or stored here, so the two addresses
-    cannot show different data. Set MIRROR_OF on the extra Railway service to switch this on."""
-    app = FastAPI(title="Equity Position Book (mirror)", docs_url=None, redoc_url=None, openapi_url=None)
-
-    @app.get("/healthz")
-    def healthz():
-        return {"ok": True, "build": build.BUILD, "commit": build.COMMIT, "mirrorOf": target}
-
-    @app.api_route("/{path:path}", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"])
-    def forward(request: Request, path: str = ""):
-        query = f"?{request.url.query}" if request.url.query else ""
-        # 307 keeps the method, and browsers keep the #tab part of the address across it
-        return RedirectResponse(f"{target}/{path}{query}", status_code=307,
-                                headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
-
-    return app
-
-
 def create_app(store: Store | None = None, av="env") -> FastAPI:
     env = os.environ
-    mirror = env.get("MIRROR_OF", "").strip().rstrip("/")
-    if mirror:
-        if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:\d+)?", mirror):
-            raise RuntimeError("MIRROR_OF must be the other address alone, like https://name.up.railway.app")
-        log.info("mirror of %s: no data is loaded here", mirror)
-        return mirror_app(mirror)
+    if env.get("MIRROR_OF"):
+        # Each Railway service is a separate portfolio (see CLAUDE.md); nothing redirects to another.
+        log.warning("MIRROR_OF is ignored: this app serves its own database")
     edit_pw, view_pw = env.get("APP_PASSWORD", ""), env.get("VIEW_PASSWORD", "")
     open_access = env.get("ALLOW_NO_AUTH") == "1"          # local development only
     on_https = bool(env.get("RAILWAY_ENVIRONMENT") or env.get("FORCE_HTTPS"))

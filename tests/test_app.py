@@ -1513,18 +1513,11 @@ def test_quote_dated_before_the_market_day_shows_no_day_move(client):
     assert "stale" not in nvda and nvda["prevClose"] != nvda["last"]
 
 
-def test_mirror_sends_every_request_to_the_one_app(monkeypatch):
-    """A second Railway address must not run a second copy: with MIRROR_OF set it only redirects."""
-    monkeypatch.setenv("MIRROR_OF", "https://main.example.app/")
-    app = create_app()                                # no store, no engine, no keys needed
-    assert not hasattr(app.state, "engine")
+
+def test_mirror_variable_is_ignored(client, monkeypatch):
+    """Each Railway service is its own portfolio: a leftover MIRROR_OF must not redirect one to another."""
+    monkeypatch.setenv("MIRROR_OF", "https://other.example.app")
+    app = create_app(Store("sqlite://"), av=None)
     c = TestClient(app, follow_redirects=False)
-    assert c.get("/healthz").json()["mirrorOf"] == "https://main.example.app" and c.get("/healthz").status_code == 200
-    for path, to in (("/", "https://main.example.app/"), ("/barometer", "https://main.example.app/barometer"),
-                     ("/api/barometer/feed?t=1", "https://main.example.app/api/barometer/feed?t=1")):
-        r = c.get(path)
-        assert r.status_code == 307 and r.headers["location"] == to and r.headers["cache-control"] == "no-store"
-    assert c.post("/login", data={"password": "x"}).status_code == 307
-    monkeypatch.setenv("MIRROR_OF", "main.example.app/path")
-    with pytest.raises(RuntimeError):
-        create_app()
+    assert c.get("/healthz").status_code == 200 and "mirrorOf" not in c.get("/healthz").json()
+    assert c.get("/").status_code == 303 and c.get("/").headers["location"].startswith("/login")
